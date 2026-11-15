@@ -25,6 +25,7 @@ interface GroupMember {
   email: string;
   role: "owner" | "admin" | "member";
   joined_at: Date;
+  buddy_config: Record<string, unknown> | null;
 }
 
 interface GroupRecord {
@@ -110,10 +111,13 @@ export async function GET(_request: NextRequest, context: RouteContext) {
           u.name,
           u.email,
           gm.role,
-          gm.joined_at
+          gm.joined_at,
+          nb.customization AS buddy_config
         FROM public.household_group_members gm
         JOIN public.users u
           ON u.id = gm.user_id
+        LEFT JOIN public.nomi_buddies nb
+          ON nb.user_id = u.id
         WHERE gm.group_id = $1
         ORDER BY
           CASE gm.role

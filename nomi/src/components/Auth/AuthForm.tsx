@@ -94,6 +94,38 @@ function getSafeRedirectPath(value: string | null): string {
   return "/dashboard";
 }
 
+async function getDestinationAfterAuthentication(
+  requestedDestination: string,
+): Promise<string> {
+  const response = await fetch("/api/buddy", {
+    method: "GET",
+    credentials: "include",
+    cache: "no-store",
+  });
+
+  if (!response.ok) {
+    throw new Error("Unable to check Buddy setup. Please try again.");
+  }
+
+  const data = await response.json();
+
+  const completed = Boolean(data.buddy?.setupCompletedAt);
+
+  if (!completed) {
+    const params = new URLSearchParams();
+
+    if (requestedDestination.startsWith("/invite/")) {
+      params.set("next", requestedDestination);
+    }
+
+    const query = params.toString();
+
+    return query ? `/buddy/setup?${query}` : "/buddy/setup";
+  }
+
+  return requestedDestination;
+}
+
 export function AuthForm({ mode }: AuthFormProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -199,7 +231,10 @@ export function AuthForm({ mode }: AuthFormProps) {
 
       // Normal authentication -> /dashboard
       // Invitation authentication -> /invite/[token]
-      router.replace(redirectPath);
+
+      const destination = await getDestinationAfterAuthentication(redirectPath);
+
+      router.replace(destination);
       router.refresh();
     } catch (error: unknown) {
       const apiError = getApiError(error);

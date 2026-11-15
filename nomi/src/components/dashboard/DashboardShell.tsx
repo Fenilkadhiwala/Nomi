@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  Avatar,
   Box,
   Burger,
   Button,
@@ -22,7 +21,7 @@ import {
   ShoppingCartIcon,
   WalletIcon,
 } from "@phosphor-icons/react";
-
+import { getDisplayMemberCount } from "@/src/lib/nomi/nomi-member";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -39,6 +38,9 @@ import { GroupSidebar } from "./GroupSidebar";
 import { GroupHeader } from "./GroupHeader";
 import { GroupProfileDrawer } from "./GroupProfileDrawer";
 
+import { getMyBuddy } from "@/src/lib/buddy/buddy-api";
+import type { BuddyConfig } from "@/src/lib/buddy/buddy-schema";
+
 import { useGroupStore } from "@/src/store/useGroupStore";
 
 import {
@@ -48,20 +50,11 @@ import {
   SIDEBAR_MUTED,
   TEXT,
 } from "@/src/utils/constants";
+import { BuddyUserAvatar } from "../Buddy/BuddyUserAvatar";
 
-function getInitials(name?: string) {
-  if (!name) return "U";
-
-  return (
-    name
-      .trim()
-      .split(/\s+/)
-      .slice(0, 2)
-      .map((part) => part[0])
-      .join("")
-      .toUpperCase() || "U"
-  );
-}
+// =====================================================
+// SIDEBAR PROPS
+// =====================================================
 
 interface SidebarContentProps {
   user: AuthUser;
@@ -70,7 +63,12 @@ interface SidebarContentProps {
   canCreateHousehold: boolean;
   onCreateHousehold: () => void;
   onNavigate?: () => void;
+  buddyConfig: BuddyConfig | null;
 }
+
+// =====================================================
+// SIDEBAR CONTENT
+// =====================================================
 
 function SidebarContent({
   user,
@@ -79,6 +77,7 @@ function SidebarContent({
   canCreateHousehold,
   onCreateHousehold,
   onNavigate,
+  buddyConfig,
 }: SidebarContentProps) {
   return (
     <Stack h="100%" gap={0}>
@@ -115,8 +114,7 @@ function SidebarContent({
         <Box pb={24}>
           <GroupSidebar onGroupSelect={onNavigate} />
 
-          {/* Users without a Main Household can create one.
-              Their private groups remain available. */}
+          {/* Create Household */}
           {canCreateHousehold && (
             <Box px={14} mt={16}>
               <UnstyledButton
@@ -132,7 +130,11 @@ function SidebarContent({
                 <Group gap={12} wrap="nowrap">
                   <HouseLineIcon size={21} color="#FFFFFF" />
 
-                  <Box style={{ minWidth: 0 }}>
+                  <Box
+                    style={{
+                      minWidth: 0,
+                    }}
+                  >
                     <Text c="white" fz={14} fw={600}>
                       Create Household
                     </Text>
@@ -151,6 +153,7 @@ function SidebarContent({
             <Divider color="rgba(255,255,255,0.12)" mb={20} />
 
             <Stack gap={5}>
+              {/* Cart */}
               <UnstyledButton
                 disabled
                 style={{
@@ -176,6 +179,7 @@ function SidebarContent({
                 </Group>
               </UnstyledButton>
 
+              {/* Expenses */}
               <UnstyledButton
                 disabled
                 style={{
@@ -205,15 +209,19 @@ function SidebarContent({
         </Box>
       </ScrollArea>
 
-      {/* Account */}
+      {/* ============================================
+          ACCOUNT SECTION
+          Avatar | Name + Email | Sign out icon
+          ============================================ */}
+
       <Divider color="rgba(255,255,255,0.13)" />
 
-      <Box p={16}>
-        <Group gap={11} mb={16} wrap="nowrap">
-          <Avatar size={39} radius="xl" bg="#DDECE1" c={GREEN}>
-            {getInitials(user.name)}
-          </Avatar>
+      <Box px={16} py={18}>
+        <Group gap={11} wrap="nowrap" justify="space-between">
+          {/* Buddy avatar - display only */}
+          <BuddyUserAvatar config={buddyConfig} name={user.name} size={40} />
 
+          {/* User information */}
           <Box
             style={{
               flex: 1,
@@ -228,32 +236,45 @@ function SidebarContent({
               {user.email}
             </Text>
           </Box>
-        </Group>
 
-        <Button
-          fullWidth
-          variant="subtle"
-          color="gray"
-          c="#E7F0E9"
-          justify="flex-start"
-          leftSection={<SignOutIcon size={18} />}
-          loading={loggingOut}
-          onClick={onLogout}
-          styles={{
-            root: {
-              background: "rgba(255,255,255,0.08)",
-            },
-          }}
-        >
-          Sign out
-        </Button>
+          {/* Sign out icon */}
+          <UnstyledButton
+            onClick={() => void onLogout()}
+            disabled={loggingOut}
+            aria-label="Sign out"
+            title="Sign out"
+            w={36}
+            h={36}
+            style={{
+              flexShrink: 0,
+              borderRadius: 9,
+              display: "grid",
+              placeItems: "center",
+              color: "#E7F0E9",
+              cursor: loggingOut ? "wait" : "pointer",
+              opacity: loggingOut ? 0.5 : 1,
+              transition: "background 150ms ease",
+            }}
+          >
+            {loggingOut ? (
+              <Loader size={17} color="white" />
+            ) : (
+              <SignOutIcon size={20} weight="regular" />
+            )}
+          </UnstyledButton>
+        </Group>
       </Box>
     </Stack>
   );
 }
 
+// =====================================================
+// DASHBOARD SHELL
+// =====================================================
+
 export function DashboardShell() {
   const router = useRouter();
+
   const searchParams = useSearchParams();
 
   const requestedGroupIdParam = searchParams.get("groupId");
@@ -270,6 +291,8 @@ export function DashboardShell() {
 
   const [user, setUser] = useState<AuthUser | null>(null);
 
+  const [buddyConfig, setBuddyConfig] = useState<BuddyConfig | null>(null);
+
   const [checkingAuth, setCheckingAuth] = useState(true);
 
   const [loggingOut, setLoggingOut] = useState(false);
@@ -282,18 +305,18 @@ export function DashboardShell() {
 
   const activeGroupId = useGroupStore((state) => state.activeGroupId);
 
-  const setGroups = useGroupStore((state) => state.setGroups);
-
-  const setActiveGroupId = useGroupStore((state) => state.setActiveGroupId);
-
   const clearGroups = useGroupStore((state) => state.clearGroups);
 
   const activeGroup =
     groups.find((group) => group.id === activeGroupId) ?? null;
 
-  // Prevent outdated asynchronous refreshes from
-  // overwriting a more recent membership refresh.
+  // Prevent outdated membership requests
+  // from overwriting newer results.
   const refreshVersionRef = useRef(0);
+
+  // ===================================================
+  // REFRESH GROUP MEMBERSHIPS
+  // ===================================================
 
   const refreshMemberships = useCallback(
     async (preferredGroupId?: number | null) => {
@@ -305,8 +328,6 @@ export function DashboardShell() {
         return;
       }
 
-      // Main Household is the household.
-      // Private groups do not prevent household creation.
       const hasMainHousehold = myGroups.some(
         (group) => group.is_default === true,
       );
@@ -314,6 +335,7 @@ export function DashboardShell() {
       setCanCreateHousehold(!hasMainHousehold);
 
       const store = useGroupStore.getState();
+
       const currentActiveGroupId = store.activeGroupId;
 
       store.setGroups(myGroups);
@@ -340,7 +362,10 @@ export function DashboardShell() {
     [requestedGroupId],
   );
 
-  // Initial authentication.
+  // ===================================================
+  // INITIAL AUTHENTICATION
+  // ===================================================
+
   useEffect(() => {
     let active = true;
 
@@ -350,33 +375,54 @@ export function DashboardShell() {
       try {
         const currentUser = await getLoggedInUser();
 
-        if (!active) return;
+        if (!active) {
+          return;
+        }
 
         if (!currentUser) {
           clearGroups();
+
           router.replace("/login");
+
           return;
         }
 
         const result = await refreshMemberships(requestedGroupId);
 
-        if (!active) return;
+        if (!active) {
+          return;
+        }
 
         setUser(currentUser);
 
-        // A user without a household can still
-        // access Nomi through private groups.
+        // Buddy is optional.
+        // Do not block dashboard rendering
+        // if the Buddy request fails.
+        void getMyBuddy()
+          .then((buddy) => {
+            if (active) {
+              setBuddyConfig(buddy.config);
+            }
+          })
+          .catch((error) => {
+            console.error("Unable to load Buddy avatar:", error);
+          });
+
+        // No household or groups:
+        // redirect to onboarding.
         if (
           result &&
           result.myGroups.length === 0 &&
           !result.hasMainHousehold
         ) {
-          // No groups at all: show onboarding.
           router.replace("/onboarding");
+
           return;
         }
       } catch (error) {
-        if (!active) return;
+        if (!active) {
+          return;
+        }
 
         notify.error({
           title: "Unable to load account",
@@ -396,8 +442,10 @@ export function DashboardShell() {
     };
   }, [router, requestedGroupId, clearGroups, refreshMemberships]);
 
-  // React to local group deletion, group exit,
-  // household creation, and membership changes.
+  // ===================================================
+  // MEMBERSHIP CHANGE EVENTS
+  // ===================================================
+
   useEffect(() => {
     const handleMembershipChange = () => {
       void refreshMemberships().catch((error) => {
@@ -420,8 +468,10 @@ export function DashboardShell() {
     };
   }, [refreshMemberships]);
 
-  // Refresh when the dashboard becomes visible again.
-  // This helps after changes in another browser tab.
+  // ===================================================
+  // REFRESH ON TAB VISIBILITY
+  // ===================================================
+
   useEffect(() => {
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
@@ -438,25 +488,37 @@ export function DashboardShell() {
     };
   }, [refreshMemberships]);
 
-  // Close profile when selected group changes.
+  // ===================================================
+  // CLOSE PROFILE ON GROUP CHANGE
+  // ===================================================
+
   useEffect(() => {
     setGroupProfileOpened(false);
   }, [activeGroupId]);
 
+  // ===================================================
+  // LOGOUT
+  // ===================================================
+
   const handleLogout = async () => {
-    if (loggingOut) return;
+    if (loggingOut) {
+      return;
+    }
 
     setLoggingOut(true);
 
     try {
       await logoutUser();
 
-      // Invalidate any pending membership refresh.
       refreshVersionRef.current += 1;
 
       clearGroups();
+
       setCanCreateHousehold(false);
+
       setUser(null);
+
+      setBuddyConfig(null);
 
       notify.success({
         title: "Signed out",
@@ -464,6 +526,7 @@ export function DashboardShell() {
       });
 
       router.replace("/login");
+
       router.refresh();
     } catch (error) {
       notify.error({
@@ -475,11 +538,19 @@ export function DashboardShell() {
     }
   };
 
+  // ===================================================
+  // CREATE HOUSEHOLD
+  // ===================================================
+
   const handleCreateHousehold = () => {
     setDrawerOpened(false);
 
     router.push("/onboarding/create-household");
   };
+
+  // ===================================================
+  // AUTH LOADING
+  // ===================================================
 
   if (checkingAuth) {
     return (
@@ -501,6 +572,10 @@ export function DashboardShell() {
       </Box>
     );
   }
+
+  // ===================================================
+  // USER NOT AVAILABLE
+  // ===================================================
 
   if (!user) {
     return (
@@ -531,6 +606,10 @@ export function DashboardShell() {
     );
   }
 
+  // ===================================================
+  // DASHBOARD
+  // ===================================================
+
   return (
     <Box
       h="100dvh"
@@ -555,6 +634,7 @@ export function DashboardShell() {
           loggingOut={loggingOut}
           canCreateHousehold={canCreateHousehold}
           onCreateHousehold={handleCreateHousehold}
+          buddyConfig={buddyConfig}
         />
       </Box>
 
@@ -583,6 +663,7 @@ export function DashboardShell() {
           loggingOut={loggingOut}
           canCreateHousehold={canCreateHousehold}
           onCreateHousehold={handleCreateHousehold}
+          buddyConfig={buddyConfig}
           onNavigate={() => setDrawerOpened(false)}
         />
       </Drawer>
@@ -597,6 +678,7 @@ export function DashboardShell() {
           overflow: "hidden",
         }}
       >
+        {/* Group header */}
         <Box
           component="header"
           w="100%"
@@ -628,12 +710,13 @@ export function DashboardShell() {
           {activeGroup && (
             <GroupHeader
               name={activeGroup.name}
-              memberCount={activeGroup.member_count}
+              memberCount={getDisplayMemberCount(activeGroup.member_count)}
               onClick={() => setGroupProfileOpened(true)}
             />
           )}
         </Box>
 
+        {/* Chat */}
         {activeGroup ? (
           <Box
             style={{
@@ -643,7 +726,11 @@ export function DashboardShell() {
               flexDirection: "column",
             }}
           >
-            <DashboardChat key={activeGroup.id} user={user} />
+            <DashboardChat
+              key={activeGroup.id}
+              user={user}
+              buddyConfig={buddyConfig}
+            />
           </Box>
         ) : (
           <Box
@@ -679,6 +766,7 @@ export function DashboardShell() {
         )}
       </Box>
 
+      {/* Group profile */}
       <GroupProfileDrawer
         opened={groupProfileOpened && !!activeGroup}
         onClose={() => setGroupProfileOpened(false)}

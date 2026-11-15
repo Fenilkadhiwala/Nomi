@@ -31,7 +31,8 @@ import {
   UsersThreeIcon,
   WarningCircleIcon,
 } from "@phosphor-icons/react";
-
+import { NomiGroupMember } from "@/src/components/Nomi/NomiGroupMember";
+import { getDisplayMemberCount } from "@/src/lib/nomi/nomi-member";
 import { useEffect, useState } from "react";
 
 import {
@@ -44,7 +45,7 @@ import {
 
 import { useGroupStore } from "@/src/store/useGroupStore";
 import { AddMemberModal } from "./AddMemberModal";
-
+import { NomiAvatar } from "@/src/components/Nomi/NomiAvatar";
 import type {
   AddExistingMemberOptions,
   AddMemberInvitationOptions,
@@ -54,6 +55,12 @@ import { notify } from "@/src/lib/notifications/notifications";
 import { getApiError } from "@/src/lib/api/get-api-error";
 import { GREEN, MUTED, TEXT } from "@/src/utils/constants";
 import type { GroupMember } from "@/src/types/types";
+import type { BuddyConfig } from "@/src/lib/buddy/buddy-schema";
+import { BuddyUserAvatar } from "../Buddy/BuddyUserAvatar";
+
+type BuddyGroupMember = GroupMember & {
+  buddy_config?: BuddyConfig | null;
+};
 
 interface GroupProfileDrawerProps {
   opened: boolean;
@@ -68,18 +75,6 @@ interface GroupProfileDrawerProps {
   currentUserId: number;
 }
 
-function getInitials(name: string) {
-  return (
-    name
-      .trim()
-      .split(/\s+/)
-      .slice(0, 2)
-      .map((part) => part[0])
-      .join("")
-      .toUpperCase() || "U"
-  );
-}
-
 function formatRole(role: GroupMember["role"]) {
   if (role === "owner") return "Owner";
   if (role === "admin") return "Admin";
@@ -92,7 +87,7 @@ export function GroupProfileDrawer({
   group,
   currentUserId,
 }: GroupProfileDrawerProps) {
-  const [members, setMembers] = useState<GroupMember[]>([]);
+  const [members, setMembers] = useState<BuddyGroupMember[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -137,7 +132,7 @@ export function GroupProfileDrawer({
       try {
         const result = await getGroupMembers(groupId);
 
-        if (active) setMembers(result);
+        if (active) setMembers(result as BuddyGroupMember[]);
       } catch (err) {
         if (active) {
           setError(getApiError(err).message);
@@ -171,8 +166,10 @@ export function GroupProfileDrawer({
 
   const isOwner = currentMember?.role === "owner";
 
-  const memberCount =
+  const humanMemberCount =
     !loading && !error ? members.length : (group.member_count ?? 0);
+
+  const memberCount = getDisplayMemberCount(humanMemberCount);
 
   const otherMembers = members.filter(
     (member) => Number(member.user_id) !== Number(currentUserId),
@@ -195,7 +192,7 @@ export function GroupProfileDrawer({
 
   const refreshMembers = async () => {
     const result = await getGroupMembers(group.id);
-    setMembers(result);
+    setMembers(result as BuddyGroupMember[]);
     setError(null);
     return result;
   };
@@ -642,6 +639,8 @@ export function GroupProfileDrawer({
               </Box>
 
               {/* Member list */}
+
+              {/* Member list */}
               <Box
                 bg="#FFFFFF"
                 p={{ base: 20, sm: 26 }}
@@ -655,43 +654,47 @@ export function GroupProfileDrawer({
                   <Text fw={700} fz={15} c={TEXT}>
                     Members
                   </Text>
+
                   <Text fz={12} c={MUTED}>
                     {memberCount}
                   </Text>
                 </Group>
 
-                {loading ? (
-                  <Stack align="center" py={30} gap={12}>
-                    <Loader size="sm" color={GREEN} />
-                    <Text fz={12} c={MUTED}>
-                      Loading members...
-                    </Text>
-                  </Stack>
-                ) : error ? (
-                  <Alert color="red" icon={<WarningCircleIcon size={18} />}>
-                    {error}
-                  </Alert>
-                ) : members.length === 0 ? (
-                  <Text fz={13} c={MUTED} py={14}>
-                    No members found.
-                  </Text>
-                ) : (
-                  <Stack gap={0}>
-                    {members.map((member, index) => {
+                <Stack gap={0}>
+                  {/* Nomi is always a permanent virtual member */}
+                  <NomiGroupMember
+                    showDivider={!loading && !error && members.length > 0}
+                  />
+
+                  {loading ? (
+                    <Stack align="center" py={30} gap={12}>
+                      <Loader size="sm" color={GREEN} />
+
+                      <Text fz={12} c={MUTED}>
+                        Loading members...
+                      </Text>
+                    </Stack>
+                  ) : error ? (
+                    <Alert
+                      color="red"
+                      icon={<WarningCircleIcon size={18} />}
+                      mt={12}
+                    >
+                      {error}
+                    </Alert>
+                  ) : (
+                    members.map((member, index) => {
                       const isMe =
                         Number(member.user_id) === Number(currentUserId);
 
                       return (
                         <Box key={member.user_id}>
                           <Group py={14} gap={14} wrap="nowrap">
-                            <Avatar
+                            <BuddyUserAvatar
+                              config={member.buddy_config ?? null}
+                              name={member.name}
                               size={44}
-                              radius="xl"
-                              bg="#E9EEE9"
-                              c={GREEN}
-                            >
-                              {getInitials(member.name)}
-                            </Avatar>
+                            />
 
                             <Box
                               style={{
@@ -703,6 +706,7 @@ export function GroupProfileDrawer({
                                 {member.name}
                                 {isMe ? " (You)" : ""}
                               </Text>
+
                               <Text fz={12} c={MUTED} truncate>
                                 {member.email}
                               </Text>
@@ -726,9 +730,9 @@ export function GroupProfileDrawer({
                           )}
                         </Box>
                       );
-                    })}
-                  </Stack>
-                )}
+                    })
+                  )}
+                </Stack>
               </Box>
 
               {/* Group settings */}

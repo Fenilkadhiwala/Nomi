@@ -24,6 +24,7 @@ export interface ChatMessage {
   sender_id?: string;
   created_at?: string;
   metadata?: GroupSystemMessageMetadata | null;
+  thread_id?: any;
 }
 
 export interface LoginPayload {

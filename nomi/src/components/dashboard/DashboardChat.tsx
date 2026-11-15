@@ -35,7 +35,13 @@ import remarkGfm from "remark-gfm";
 
 import { MessageComposer } from "./MessageComposer";
 
-import { getAIResponseStream, getMessages } from "@/src/apis/api";
+import type { BuddyConfig } from "@/src/lib/buddy/buddy-schema";
+
+import {
+  getAIResponseStream,
+  getMessages,
+  getGroupMembers,
+} from "@/src/apis/api";
 
 import type { AuthUser, ChatMessage } from "@/src/types/types";
 
@@ -44,9 +50,12 @@ import { notify } from "@/src/lib/notifications/notifications";
 import { useGroupStore } from "@/src/store/useGroupStore";
 
 import { BACKGROUND, BORDER, GREEN, MUTED, TEXT } from "@/src/utils/constants";
+import { BuddyUserAvatar } from "../Buddy/BuddyUserAvatar";
+import { NomiAvatar } from "../Nomi/NomiAvatar";
 
 interface DashboardChatProps {
   user: AuthUser;
+  buddyConfig?: BuddyConfig | null;
 }
 
 type IncomingChatMessage = Partial<ChatMessage> & {
@@ -56,17 +65,12 @@ type IncomingChatMessage = Partial<ChatMessage> & {
   createdAt?: string;
 };
 
-function getInitials(name?: string) {
-  if (!name) return "?";
-
-  return name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((word) => word[0])
-    .join("")
-    .toUpperCase();
-}
+type BuddyGroupMember = {
+  user_id: number;
+  name: string;
+  email: string;
+  buddy_config?: BuddyConfig | null;
+};
 
 function getTimestamp(message: ChatMessage) {
   if (!message.created_at) return "";
@@ -125,20 +129,32 @@ function getSystemEventIcon(message: ChatMessage) {
   }
 }
 
-function normalizeMessage(data: IncomingChatMessage): ChatMessage | null {
-  if (data.id == null) {
+function normalizeMessage(data: unknown): ChatMessage | null {
+  if (!data || typeof data !== "object") {
+    return null;
+  }
+
+  const message = data as Record<string, unknown>;
+
+  if (message.id == null) {
     return null;
   }
 
   return {
-    id: String(data.id),
-    role: data.role ?? "user",
-    content: data.content ?? "",
+    id: String(message.id),
+    thread_id: String(message.thread_id ?? message.threadId ?? ""),
+    role: String(message.role ?? "user") as ChatMessage["role"],
+    content: String(message.content ?? ""),
     sender_id: String(
-      data.sender_id ?? data.senderId ?? data.user_id ?? data.userId ?? "",
+      message.sender_id ??
+        message.senderId ??
+        message.user_id ??
+        message.userId ??
+        "",
     ),
-    created_at: data.created_at ?? data.createdAt,
-    metadata: data.metadata ?? null,
+    created_at: (message.created_at ??
+      message.createdAt) as ChatMessage["created_at"],
+    metadata: (message.metadata ?? null) as ChatMessage["metadata"],
   };
 }
 
@@ -181,8 +197,9 @@ const suggestions = [
 // DASHBOARD CHAT
 // =====================================================
 
-export function DashboardChat({ user }: DashboardChatProps) {
+export function DashboardChat({ user, buddyConfig }: DashboardChatProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [members, setMembers] = useState<BuddyGroupMember[]>([]);
 
   const [loading, setLoading] = useState(false);
 
@@ -202,6 +219,44 @@ export function DashboardChat({ user }: DashboardChatProps) {
     groups.find((group) => group.id === activeGroupId) ?? null;
 
   const threadId = activeGroup ? `group_${activeGroup.id}` : null;
+
+  // Load member names and Buddy configurations once per group.
+  // Refresh when membership changes or the tab becomes visible.
+  useEffect(() => {
+    if (activeGroupId == null) {
+      setMembers([]);
+      return;
+    }
+
+    let active = true;
+    const groupId = activeGroupId;
+
+    const refreshMembers = async () => {
+      try {
+        const result = await getGroupMembers(groupId);
+        if (active) setMembers(result as BuddyGroupMember[]);
+      } catch (error) {
+        console.error("Unable to load group member Buddies:", error);
+      }
+    };
+
+    void refreshMembers();
+    const onMembershipChange = () => void refreshMembers();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refreshMembers();
+    };
+    window.addEventListener("nomi:memberships-changed", onMembershipChange);
+    document.addEventListener("visibilitychange", onVisible);
+
+    return () => {
+      active = false;
+      window.removeEventListener(
+        "nomi:memberships-changed",
+        onMembershipChange,
+      );
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [activeGroupId]);
 
   // ===================================================
   // LOAD GROUP MESSAGES
@@ -276,42 +331,81 @@ export function DashboardChat({ user }: DashboardChatProps) {
   useEffect(() => {
     if (!threadId) return;
 
-    let pusher: ReturnType<typeof getPusherClient>;
+    const pusher = getPusherClient();
 
-    try {
-      pusher = getPusherClient();
-    } catch (error) {
-      console.error("Unable to initialize chat updates:", error);
-
-      return;
-    }
-
-    // Matches the server-side system-message helper.
-    const channelName = `household-${threadId}`;
+    const channelName = `private-household-${threadId}`;
 
     const channel = pusher.subscribe(channelName);
 
-    const onNewMessage = (data: IncomingChatMessage) => {
-      const newMessage = normalizeMessage(data);
+    const onNewMessage = (data: unknown) => {
+      const incoming: any = normalizeMessage(data);
 
-      if (!newMessage) {
+      if (!incoming) return;
+
+      if (incoming.thread_id !== threadId) {
         return;
       }
 
-      // Prevent duplicate messages when the same
-      // record arrives from history and Pusher.
-      setMessages((previous) => mergeMessages(previous, [newMessage]));
+      setMessages((previous) => mergeMessages(previous, [incoming]));
+    };
+
+    const onSubscriptionError = (error: unknown) => {
+      console.error("Pusher subscription failed:", error);
     };
 
     channel.bind("new-message", onNewMessage);
 
+    channel.bind("pusher:subscription_error", onSubscriptionError);
+
     return () => {
       channel.unbind("new-message", onNewMessage);
 
-      pusher.unsubscribe(channelName);
+      channel.unbind("pusher:subscription_error", onSubscriptionError);
 
-      // Do not disconnect the shared Pusher client.
-      // Other dashboard components may use it.
+      pusher.unsubscribe(channelName);
+    };
+  }, [threadId]);
+
+  // ===================================================
+  // TEMPORARY CROSS-BROWSER SYNC FALLBACK
+  // Remove when Pusher delivery is verified.
+  // ===================================================
+
+  useEffect(() => {
+    if (!threadId) return;
+
+    let active = true;
+    let refreshing = false;
+    const currentThreadId = threadId;
+
+    const refresh = async () => {
+      if (!active || refreshing) return;
+      refreshing = true;
+      try {
+        const fetched = await getMessages(currentThreadId);
+        if (active) {
+          setMessages((previous) => mergeMessages(previous, fetched));
+        }
+      } catch (error) {
+        console.error("Unable to synchronize group messages:", error);
+      } finally {
+        refreshing = false;
+      }
+    };
+
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refresh();
+    }, 3000);
+
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [threadId]);
 
@@ -330,10 +424,18 @@ export function DashboardChat({ user }: DashboardChatProps) {
     setLoading(true);
 
     try {
-      await getAIResponseStream(text, threadId);
+      const sentThreadId = threadId;
+      await getAIResponseStream(text, sentThreadId);
+
+      // Update immediately after the request persists messages.
+      // Avoid inserting a previous group's messages if the user switched groups.
+      const latest = await getMessages(sentThreadId);
+      if (useGroupStore.getState().activeGroupId === activeGroup?.id) {
+        setMessages((previous) => mergeMessages(previous, latest));
+      }
     } catch (error) {
       notify.error({
-        title: "Message not sent",
+        title: "Unable to send or refresh messages",
         message: getApiError(error).message,
       });
     } finally {
@@ -524,11 +626,15 @@ export function DashboardChat({ user }: DashboardChatProps) {
             const isMine =
               !isAssistant && String(message.sender_id) === senderId;
 
+            const member = members.find(
+              (item) => String(item.user_id) === String(message.sender_id),
+            );
+
             const senderName = isAssistant
               ? "Nomi"
               : isMine
                 ? "You"
-                : String(message.sender_id || "Household member");
+                : (member?.name ?? "Household member");
 
             const timestamp = getTimestamp(message);
 
@@ -540,20 +646,16 @@ export function DashboardChat({ user }: DashboardChatProps) {
                 wrap="nowrap"
                 gap={10}
               >
-                {!isMine && (
-                  <Avatar
-                    size={34}
-                    radius="xl"
-                    bg={isAssistant ? "#E1EDE5" : "#E8E9E5"}
-                    c={GREEN}
-                  >
-                    {isAssistant ? (
-                      <RobotIcon size={19} weight="fill" />
-                    ) : (
-                      getInitials(senderName)
-                    )}
-                  </Avatar>
-                )}
+                {!isMine &&
+                  (isAssistant ? (
+                    <NomiAvatar size={34} />
+                  ) : (
+                    <BuddyUserAvatar
+                      config={member?.buddy_config ?? null}
+                      name={senderName}
+                      size={34}
+                    />
+                  ))}
 
                 <Stack
                   gap={5}
@@ -608,9 +710,11 @@ export function DashboardChat({ user }: DashboardChatProps) {
                 </Stack>
 
                 {isMine && (
-                  <Avatar size={34} radius="xl" bg="#DDE9E0" c={GREEN}>
-                    {getInitials(user.name)}
-                  </Avatar>
+                  <BuddyUserAvatar
+                    config={buddyConfig}
+                    name={user.name}
+                    size={34}
+                  />
                 )}
               </Group>
             );
@@ -618,9 +722,7 @@ export function DashboardChat({ user }: DashboardChatProps) {
 
           {loading && (
             <Group align="flex-end" gap={10} wrap="nowrap">
-              <Avatar size={34} radius="xl" bg="#E1EDE5" c={GREEN}>
-                <RobotIcon size={19} weight="fill" />
-              </Avatar>
+              <NomiAvatar size={34} />
 
               <Stack gap={5}>
                 <Text px={5} fz={11} fw={650} c={GREEN}>
