@@ -11,6 +11,7 @@ import {
 } from "@/src/lib/auth/auth-request";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 const chatRequestSchema = z
   .object({
@@ -27,20 +28,25 @@ const chatRequestSchema = z
   .strict();
 
 export async function POST(req: NextRequest) {
-  // 1. Verify request origin.
   if (!verifyRequestOrigin(req)) {
     return forbiddenOriginResponse();
   }
 
   try {
-    // 2. Authenticate user.
+    // =========================================
+    // 1. AUTHENTICATION
+    // =========================================
+
     const user = await getCurrentUser();
 
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    // 3. Parse request body.
+    // =========================================
+    // 2. VALIDATE REQUEST
+    // =========================================
+
     let body: unknown;
 
     try {
@@ -52,14 +58,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 4. Validate request.
     const parsed = chatRequestSchema.safeParse(body);
 
     if (!parsed.success) {
       return NextResponse.json(
         {
-          error:
-            parsed.error.issues[0]?.message ?? "Invalid message or thread ID.",
+          error: parsed.error.issues[0]?.message ?? "Invalid request.",
         },
         { status: 400 },
       );
@@ -67,34 +71,16 @@ export async function POST(req: NextRequest) {
 
     const { message, threadId } = parsed.data;
 
-    // 5. Extract group ID.
-    const match = /^group_([1-9]\d*)$/.exec(threadId);
-
-    if (!match) {
-      return NextResponse.json(
-        { error: "Invalid group conversation ID." },
-        { status: 400 },
-      );
-    }
-
-    const groupId = Number(match[1]);
+    const groupId = Number(threadId.replace("group_", ""));
 
     if (!Number.isSafeInteger(groupId)) {
       return NextResponse.json({ error: "Invalid group ID." }, { status: 400 });
     }
 
-    // 6. Verify direct group membership.
-    //
-    // IMPORTANT:
-    // We intentionally do NOT join household_members.
-    //
-    // This allows:
-    // - Main Household group members
-    // - Private-group members who left Main Household
-    // - Detached private groups (household_id = NULL)
-    // - Private groups with members from other households
-    //
-    // Membership in the requested group is mandatory.
+    // =========================================
+    // 3. VERIFY GROUP MEMBERSHIP
+    // =========================================
+
     const membership = await pool.query(
       `
         SELECT 1
@@ -112,25 +98,88 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Group not found." }, { status: 404 });
     }
 
-    // 7. Always use the authenticated user ID.
-    //
-    // Never trust a sender ID from the request body.
-    const senderId = String(user.id);
+    // =========================================
+    // 4. INITIALIZE HTTP STREAM
+    // =========================================
 
-    // 8. Run the existing Nomi chat service.
-    const result = await getChatResponse(message, senderId, threadId);
+    const encoder = new TextEncoder();
 
-    // 9. Return response.
-    return NextResponse.json(result, {
+    let disconnected = false;
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        function send(event: unknown) {
+          if (disconnected) return;
+
+          try {
+            controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
+          } catch {
+            disconnected = true;
+          }
+        }
+
+        async function execute() {
+          try {
+            send({
+              type: "accepted",
+              threadId,
+            });
+
+            const result = await getChatResponse(
+              message,
+              String(user?.id),
+              threadId,
+              send,
+            );
+
+            send({
+              type: "done",
+              result,
+            });
+          } catch (error) {
+            console.error("AI response error:", error);
+
+            send({
+              type: "request_error",
+              message: "Failed to generate response.",
+            });
+          } finally {
+            if (!disconnected) {
+              try {
+                controller.close();
+              } catch {
+                disconnected = true;
+              }
+            }
+          }
+        }
+
+        void execute();
+      },
+
+      cancel() {
+        disconnected = true;
+      },
+    });
+
+    return new Response(stream, {
+      status: 200,
+
       headers: {
-        "Cache-Control": "no-store",
+        "Content-Type": "application/x-ndjson; charset=utf-8",
+
+        "Cache-Control": "no-cache, no-store, no-transform",
+
+        "X-Accel-Buffering": "no",
       },
     });
   } catch (error) {
     console.error("AI response error:", error);
 
     return NextResponse.json(
-      { error: "Failed to generate response." },
+      {
+        error: "Failed to generate response.",
+      },
       { status: 500 },
     );
   }

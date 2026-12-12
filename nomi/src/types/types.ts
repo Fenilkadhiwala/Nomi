@@ -1,3 +1,26 @@
+export interface ChatMessageMetadata extends Partial<GroupSystemMessageMetadata> {
+  stream_id?: string;
+  reply_to_message_id?: number;
+  is_streaming?: boolean;
+}
+
+export type AssistantStreamEvent = {
+  streamId: string;
+  threadId: string;
+  createdAt?: string;
+  content?: string;
+  sequence?: number;
+  messageId?: number;
+};
+
+export type StreamingChatMessage = {
+  streamId: string;
+  threadId: string;
+  content: string;
+  createdAt: string;
+  sequence: number;
+};
+
 export type GroupSystemEventType =
   | "member_added"
   | "member_left"
@@ -19,12 +42,18 @@ export interface GroupSystemMessageMetadata {
 
 export interface ChatMessage {
   id: string;
+
   role: "user" | "assistant" | "system";
+
   content: string;
+
   sender_id?: string;
+
   created_at?: string;
-  metadata?: GroupSystemMessageMetadata | null;
-  thread_id?: any;
+
+  metadata?: ChatMessageMetadata | null;
+
+  thread_id?: string;
 }
 
 export interface LoginPayload {

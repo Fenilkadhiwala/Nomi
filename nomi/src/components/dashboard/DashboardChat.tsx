@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  Avatar,
   Box,
   Group,
   Paper,
@@ -11,10 +10,10 @@ import {
   Title,
   SimpleGrid,
   UnstyledButton,
+  Flex,
 } from "@mantine/core";
 
 import {
-  RobotIcon,
   ShoppingCartIcon,
   WalletIcon,
   HouseIcon,
@@ -26,14 +25,15 @@ import {
   CheckCircleIcon,
 } from "@phosphor-icons/react";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { getPusherClient } from "@/src/lib/pusher/client";
 
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-
 import { MessageComposer } from "./MessageComposer";
+
+import { NomiResponse } from "./NomiResponse/NomiResponse";
+
+import { ProcessingIndicator } from "./NomiResponse/ProcessingIndicator";
 
 import type { BuddyConfig } from "@/src/lib/buddy/buddy-schema";
 
@@ -45,25 +45,50 @@ import {
 
 import type { AuthUser, ChatMessage } from "@/src/types/types";
 
+import type {
+  AssistantStreamEvent,
+  ChatStreamEvent,
+  StreamingChatMessage,
+} from "@/src/types/chatStream";
+
 import { getApiError } from "@/src/lib/api/get-api-error";
+
 import { notify } from "@/src/lib/notifications/notifications";
+
 import { useGroupStore } from "@/src/store/useGroupStore";
 
 import { BACKGROUND, BORDER, GREEN, MUTED, TEXT } from "@/src/utils/constants";
+
 import { BuddyUserAvatar } from "../Buddy/BuddyUserAvatar";
+
 import { NomiAvatar } from "../Nomi/NomiAvatar";
+
+// =====================================================
+// CONSTANTS
+// =====================================================
+
+const MESSAGE_POLL_INTERVAL = 3000;
+
+const STREAM_CLEANUP_INTERVAL = 15000;
+
+const STREAM_TIMEOUT = 120000;
+
+const SCROLL_THRESHOLD = 100;
+
+// =====================================================
+// TYPES
+// =====================================================
 
 interface DashboardChatProps {
   user: AuthUser;
   buddyConfig?: BuddyConfig | null;
 }
 
-type IncomingChatMessage = Partial<ChatMessage> & {
-  senderId?: string | number;
-  user_id?: string | number;
-  userId?: string | number;
-  createdAt?: string;
-};
+interface ChatConversationProps extends DashboardChatProps {
+  threadId: string | null;
+  groupId: number | null;
+  groupName?: string;
+}
 
 type BuddyGroupMember = {
   user_id: number;
@@ -72,8 +97,20 @@ type BuddyGroupMember = {
   buddy_config?: BuddyConfig | null;
 };
 
-function getTimestamp(message: ChatMessage) {
-  if (!message.created_at) return "";
+type StreamChunkBuffer = {
+  chunks: Map<number, string>;
+  content: string;
+  lastSequence: number;
+};
+
+// =====================================================
+// MESSAGE HELPERS
+// =====================================================
+
+function getTimestamp(message: ChatMessage): string {
+  if (!message.created_at) {
+    return "";
+  }
 
   const date = new Date(message.created_at);
 
@@ -87,7 +124,7 @@ function getTimestamp(message: ChatMessage) {
   });
 }
 
-function compareMessages(a: ChatMessage, b: ChatMessage) {
+function compareMessages(a: ChatMessage, b: ChatMessage): number {
   const timeA = a.created_at ? new Date(a.created_at).getTime() : 0;
 
   const timeB = b.created_at ? new Date(b.created_at).getTime() : 0;
@@ -96,7 +133,93 @@ function compareMessages(a: ChatMessage, b: ChatMessage) {
     return timeA - timeB;
   }
 
-  return Number(a.id) - Number(b.id);
+  const idA = Number(a.id);
+
+  const idB = Number(b.id);
+
+  if (Number.isFinite(idA) && Number.isFinite(idB)) {
+    return idA - idB;
+  }
+
+  return String(a.id).localeCompare(String(b.id));
+}
+
+function getMessageStreamId(message: ChatMessage): string | null {
+  const streamId = message.metadata?.stream_id;
+
+  return typeof streamId === "string" ? streamId : null;
+}
+
+function normalizeMessage(
+  data: unknown,
+  fallbackThreadId?: string,
+): ChatMessage | null {
+  if (!data || typeof data !== "object") {
+    return null;
+  }
+
+  const message = data as Record<string, unknown>;
+
+  if (message.id == null) {
+    return null;
+  }
+
+  const role = message.role ?? "user";
+
+  if (role !== "user" && role !== "assistant" && role !== "system") {
+    return null;
+  }
+
+  return {
+    id: String(message.id),
+
+    thread_id: String(
+      message.thread_id ?? message.threadId ?? fallbackThreadId ?? "",
+    ),
+
+    role,
+
+    content: String(message.content ?? ""),
+
+    sender_id: String(
+      message.sender_id ??
+        message.senderId ??
+        message.user_id ??
+        message.userId ??
+        "",
+    ),
+
+    created_at: (message.created_at ??
+      message.createdAt) as ChatMessage["created_at"],
+
+    metadata: (message.metadata ?? null) as ChatMessage["metadata"],
+  };
+}
+
+function mergeMessages(
+  previous: ChatMessage[],
+  incoming: ChatMessage[],
+): ChatMessage[] {
+  const byId = new Map<string, ChatMessage>();
+
+  for (const message of previous) {
+    byId.set(String(message.id), message);
+  }
+
+  for (const message of incoming) {
+    const id = String(message.id);
+
+    const existing = byId.get(id);
+
+    byId.set(id, {
+      ...existing,
+      ...message,
+
+      metadata: message.metadata ?? existing?.metadata ?? null,
+    });
+  }
+
+  return [...byId.values()].sort(compareMessages);
 }
 
 // =====================================================
@@ -129,51 +252,9 @@ function getSystemEventIcon(message: ChatMessage) {
   }
 }
 
-function normalizeMessage(data: unknown): ChatMessage | null {
-  if (!data || typeof data !== "object") {
-    return null;
-  }
-
-  const message = data as Record<string, unknown>;
-
-  if (message.id == null) {
-    return null;
-  }
-
-  return {
-    id: String(message.id),
-    thread_id: String(message.thread_id ?? message.threadId ?? ""),
-    role: String(message.role ?? "user") as ChatMessage["role"],
-    content: String(message.content ?? ""),
-    sender_id: String(
-      message.sender_id ??
-        message.senderId ??
-        message.user_id ??
-        message.userId ??
-        "",
-    ),
-    created_at: (message.created_at ??
-      message.createdAt) as ChatMessage["created_at"],
-    metadata: (message.metadata ?? null) as ChatMessage["metadata"],
-  };
-}
-
-function mergeMessages(
-  previous: ChatMessage[],
-  incoming: ChatMessage[],
-): ChatMessage[] {
-  const byId = new Map<string, ChatMessage>();
-
-  for (const message of previous) {
-    byId.set(String(message.id), message);
-  }
-
-  for (const message of incoming) {
-    byId.set(String(message.id), message);
-  }
-
-  return [...byId.values()].sort(compareMessages);
-}
+// =====================================================
+// SUGGESTIONS
+// =====================================================
 
 const suggestions = [
   {
@@ -198,19 +279,6 @@ const suggestions = [
 // =====================================================
 
 export function DashboardChat({ user, buddyConfig }: DashboardChatProps) {
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [members, setMembers] = useState<BuddyGroupMember[]>([]);
-
-  const [loading, setLoading] = useState(false);
-
-  const [loadingMessages, setLoadingMessages] = useState(true);
-
-  const viewportRef = useRef<HTMLDivElement>(null);
-
-  const sendingRef = useRef(false);
-
-  const senderId = String(user.id);
-
   const groups = useGroupStore((state) => state.groups);
 
   const activeGroupId = useGroupStore((state) => state.activeGroupId);
@@ -220,63 +288,626 @@ export function DashboardChat({ user, buddyConfig }: DashboardChatProps) {
 
   const threadId = activeGroup ? `group_${activeGroup.id}` : null;
 
-  // Load member names and Buddy configurations once per group.
-  // Refresh when membership changes or the tab becomes visible.
+  // Remount the conversation when switching groups.
+  //
+  // This prevents messages, pending requests and
+  // streaming state from leaking between groups.
+
+  return (
+    <ChatConversation
+      key={threadId ?? "no-group"}
+      user={user}
+      buddyConfig={buddyConfig}
+      threadId={threadId}
+      groupId={activeGroup?.id ?? null}
+      groupName={activeGroup?.name}
+    />
+  );
+}
+
+// =====================================================
+// GROUP-SPECIFIC CHAT CONVERSATION
+// =====================================================
+
+function ChatConversation({
+  user,
+  buddyConfig,
+  threadId,
+  groupId,
+  groupName,
+}: ChatConversationProps) {
+  // ===================================================
+  // STATE
+  // ===================================================
+
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+
+  const [members, setMembers] = useState<BuddyGroupMember[]>([]);
+
+  const [loading, setLoading] = useState(false);
+
+  const [loadingMessages, setLoadingMessages] = useState(true);
+
+  const [streamingMessages, setStreamingMessages] = useState<
+    Record<string, StreamingChatMessage>
+  >({});
+
+  const [responseReceived, setResponseReceived] = useState(false);
+
+  // ===================================================
+  // REFS
+  // ===================================================
+
+  const viewportRef = useRef<HTMLDivElement>(null);
+
+  const sendingRef = useRef(false);
+
+  const mountedRef = useRef(true);
+
+  const stickToBottomRef = useRef(true);
+
+  const completedStreamsRef = useRef(new Set<string>());
+
+  // Tracks individual stream chunks.
+  //
+  // HTTP and Pusher can deliver the same chunk.
+  // Sequence numbers prevent duplicate text.
+
+  const streamChunksRef = useRef(new Map<string, StreamChunkBuffer>());
+
+  // Tracks when streams last received an update.
+
+  const streamActivityRef = useRef(new Map<string, number>());
+
+  // Identifies the currently submitted user message.
+  //
+  // Other household members may be interacting
+  // with Nomi at the same time.
+
+  const currentUserMessageIdRef = useRef<string | null>(null);
+
+  const senderId = String(user.id);
+
+  // ===================================================
+  // COMPONENT LIFECYCLE
+  // ===================================================
+
   useEffect(() => {
-    if (activeGroupId == null) {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // ===================================================
+  // SMART AUTO SCROLL
+  // ===================================================
+
+  const scrollToBottom = useCallback(() => {
+    const viewport = viewportRef.current;
+
+    if (!viewport || !stickToBottomRef.current) {
+      return;
+    }
+
+    viewport.scrollTo({
+      top: viewport.scrollHeight,
+      behavior: "auto",
+    });
+  }, []);
+
+  const handleScrollPositionChange = useCallback(
+    ({ y }: { x: number; y: number }) => {
+      const viewport = viewportRef.current;
+
+      if (!viewport) {
+        return;
+      }
+
+      const distanceFromBottom =
+        viewport.scrollHeight - viewport.clientHeight - y;
+
+      stickToBottomRef.current = distanceFromBottom < SCROLL_THRESHOLD;
+    },
+    [],
+  );
+
+  useEffect(() => {
+    scrollToBottom();
+  }, [messages, streamingMessages, loading, loadingMessages, scrollToBottom]);
+
+  // ===================================================
+  // STREAM HELPERS
+  // ===================================================
+
+  const removeStream = useCallback((streamId: string) => {
+    streamChunksRef.current.delete(streamId);
+
+    streamActivityRef.current.delete(streamId);
+
+    setStreamingMessages((previous) => {
+      if (!previous[streamId]) {
+        return previous;
+      }
+
+      const next = { ...previous };
+
+      delete next[streamId];
+
+      return next;
+    });
+  }, []);
+
+  const markStreamCompleted = useCallback(
+    (streamId: string) => {
+      completedStreamsRef.current.add(streamId);
+
+      removeStream(streamId);
+    },
+    [removeStream],
+  );
+
+  // ===================================================
+  // CHECK WHETHER STREAM BELONGS TO CURRENT REQUEST
+  // ===================================================
+
+  const isCurrentRequestStream = useCallback((event: AssistantStreamEvent) => {
+    const currentMessageId = currentUserMessageIdRef.current;
+
+    if (currentMessageId == null || event.userMessageId == null) {
+      return false;
+    }
+
+    return String(event.userMessageId) === currentMessageId;
+  }, []);
+
+  // ===================================================
+  // RECEIVE PERSISTED MESSAGES
+  // ===================================================
+
+  const receivePersistedMessage = useCallback(
+    (data: unknown) => {
+      if (!mountedRef.current || !threadId) {
+        return;
+      }
+
+      const incoming = normalizeMessage(data);
+
+      if (!incoming) {
+        return;
+      }
+
+      if (incoming.thread_id !== threadId) {
+        return;
+      }
+
+      const streamId = getMessageStreamId(incoming);
+
+      if (incoming.role === "assistant" && streamId) {
+        markStreamCompleted(streamId);
+      }
+
+      if (
+        incoming.role === "assistant" &&
+        incoming.metadata?.reply_to_message_id != null &&
+        String(incoming.metadata.reply_to_message_id) ===
+          currentUserMessageIdRef.current
+      ) {
+        setResponseReceived(true);
+      }
+
+      setMessages((previous) => mergeMessages(previous, [incoming]));
+    },
+    [threadId, markStreamCompleted],
+  );
+
+  // ===================================================
+  // MERGE FETCHED MESSAGE HISTORY
+  // ===================================================
+
+  const mergeFetchedMessages = useCallback(
+    (incomingMessages: ChatMessage[]) => {
+      if (!mountedRef.current || !threadId) {
+        return;
+      }
+
+      const normalizedMessages = incomingMessages
+        .map((message) => normalizeMessage(message, threadId))
+        .filter(
+          (message): message is ChatMessage =>
+            message !== null && message.thread_id === threadId,
+        );
+
+      for (const message of normalizedMessages) {
+        if (message.role !== "assistant") {
+          continue;
+        }
+
+        const streamId = getMessageStreamId(message);
+
+        if (streamId) {
+          markStreamCompleted(streamId);
+        }
+
+        if (
+          message.metadata?.reply_to_message_id != null &&
+          String(message.metadata.reply_to_message_id) ===
+            currentUserMessageIdRef.current
+        ) {
+          setResponseReceived(true);
+        }
+      }
+
+      setMessages((previous) => mergeMessages(previous, normalizedMessages));
+    },
+    [threadId, markStreamCompleted],
+  );
+
+  // ===================================================
+  // REFRESH PERSISTED MESSAGES
+  // ===================================================
+
+  const refreshMessages = useCallback(async () => {
+    if (!threadId) {
+      return;
+    }
+
+    try {
+      const latest = await getMessages(threadId);
+
+      if (!mountedRef.current) {
+        return;
+      }
+
+      mergeFetchedMessages(latest);
+    } catch (error) {
+      console.error("Unable to refresh group messages:", error);
+    }
+  }, [threadId, mergeFetchedMessages]);
+
+  // ===================================================
+  // ASSISTANT STREAM START
+  // ===================================================
+
+  const receiveStreamStart = useCallback(
+    (event: AssistantStreamEvent) => {
+      if (
+        !mountedRef.current ||
+        !threadId ||
+        !event.streamId ||
+        event.threadId !== threadId ||
+        completedStreamsRef.current.has(event.streamId)
+      ) {
+        return;
+      }
+
+      if (isCurrentRequestStream(event)) {
+        setResponseReceived(true);
+      }
+
+      streamActivityRef.current.set(event.streamId, Date.now());
+
+      setStreamingMessages((previous) => {
+        // A chunk may arrive before the start
+        // event. Never overwrite existing content.
+
+        if (previous[event.streamId]) {
+          return previous;
+        }
+
+        return {
+          ...previous,
+
+          [event.streamId]: {
+            streamId: event.streamId,
+
+            threadId: event.threadId,
+
+            content: "",
+
+            createdAt: event.createdAt ?? new Date().toISOString(),
+
+            sequence: 0,
+
+            updatedAt: Date.now(),
+          },
+        };
+      });
+    },
+    [threadId, isCurrentRequestStream],
+  );
+
+  // ===================================================
+  // ASSISTANT STREAM CHUNK
+  // ===================================================
+
+  const receiveStreamChunk = useCallback(
+    (event: AssistantStreamEvent) => {
+      if (
+        !mountedRef.current ||
+        !threadId ||
+        !event.streamId ||
+        event.threadId !== threadId ||
+        typeof event.content !== "string" ||
+        typeof event.sequence !== "number" ||
+        !Number.isSafeInteger(event.sequence) ||
+        event.sequence < 1 ||
+        completedStreamsRef.current.has(event.streamId)
+      ) {
+        return;
+      }
+
+      const streamId = event.streamId;
+
+      const sequence = event.sequence;
+
+      let buffer = streamChunksRef.current.get(streamId);
+
+      if (!buffer) {
+        buffer = {
+          chunks: new Map<number, string>(),
+          content: "",
+          lastSequence: 0,
+        };
+
+        streamChunksRef.current.set(streamId, buffer);
+      }
+
+      // Ignore chunks that were already consumed.
+
+      if (sequence <= buffer.lastSequence) {
+        return;
+      }
+
+      // Ignore duplicate chunks received through
+      // both HTTP streaming and Pusher.
+
+      if (buffer.chunks.has(sequence)) {
+        return;
+      }
+
+      buffer.chunks.set(sequence, event.content);
+
+      streamActivityRef.current.set(streamId, Date.now());
+
+      // Consume consecutive chunks only.
+      //
+      // Example:
+      //
+      // Received: 1, 3, 2
+      //
+      // Render 1 immediately.
+      // Hold 3 until 2 arrives.
+      // Then render 2 and 3 together.
+
+      while (buffer.chunks.has(buffer.lastSequence + 1)) {
+        const nextSequence = buffer.lastSequence + 1;
+
+        const nextChunk = buffer.chunks.get(nextSequence) ?? "";
+
+        buffer.content += nextChunk;
+
+        buffer.lastSequence = nextSequence;
+
+        // Release consumed chunk memory.
+
+        buffer.chunks.delete(nextSequence);
+      }
+
+      const content = buffer.content;
+
+      const lastSequence = buffer.lastSequence;
+
+      if (isCurrentRequestStream(event)) {
+        setResponseReceived(true);
+      }
+
+      setStreamingMessages((previous) => {
+        const existing = previous[streamId];
+
+        return {
+          ...previous,
+
+          [streamId]: {
+            streamId,
+
+            threadId: event.threadId,
+
+            content,
+
+            sequence: lastSequence,
+
+            createdAt:
+              existing?.createdAt ??
+              event.createdAt ??
+              new Date().toISOString(),
+
+            updatedAt: Date.now(),
+          },
+        };
+      });
+    },
+    [threadId, isCurrentRequestStream],
+  );
+
+  // ===================================================
+  // ASSISTANT STREAM END
+  // ===================================================
+
+  const receiveStreamEnd = useCallback(
+    (event: AssistantStreamEvent) => {
+      if (
+        !mountedRef.current ||
+        !threadId ||
+        !event.streamId ||
+        event.threadId !== threadId
+      ) {
+        return;
+      }
+
+      if (isCurrentRequestStream(event)) {
+        setResponseReceived(true);
+      }
+
+      if (completedStreamsRef.current.has(event.streamId)) {
+        return;
+      }
+
+      // Do not immediately remove the temporary
+      // message.
+      //
+      // Wait until the persisted database message
+      // arrives through HTTP, Pusher or polling.
+      //
+      // This prevents the response from
+      // disappearing and reappearing.
+
+      streamActivityRef.current.set(event.streamId, Date.now());
+
+      // Recover the final persisted message if
+      // its new-message event was missed.
+
+      void refreshMessages();
+    },
+    [threadId, isCurrentRequestStream, refreshMessages],
+  );
+
+  // ===================================================
+  // ASSISTANT STREAM ERROR
+  // ===================================================
+
+  const receiveStreamError = useCallback(
+    (event: AssistantStreamEvent) => {
+      if (
+        !mountedRef.current ||
+        !threadId ||
+        !event.streamId ||
+        event.threadId !== threadId
+      ) {
+        return;
+      }
+
+      if (isCurrentRequestStream(event)) {
+        setResponseReceived(true);
+      }
+
+      markStreamCompleted(event.streamId);
+
+      console.error("Nomi response stream interrupted:", event.streamId);
+
+      // An operation may already have completed
+      // even if response streaming was interrupted.
+
+      void refreshMessages();
+    },
+    [threadId, isCurrentRequestStream, markStreamCompleted, refreshMessages],
+  );
+
+  // ===================================================
+  // SHARED STREAM EVENT HANDLER
+  // ===================================================
+
+  const receiveAssistantEvent = useCallback(
+    (event: AssistantStreamEvent) => {
+      switch (event.type) {
+        case "start":
+          receiveStreamStart(event);
+          break;
+
+        case "chunk":
+          receiveStreamChunk(event);
+          break;
+
+        case "end":
+          receiveStreamEnd(event);
+          break;
+
+        case "error":
+          receiveStreamError(event);
+          break;
+      }
+    },
+    [
+      receiveStreamStart,
+      receiveStreamChunk,
+      receiveStreamEnd,
+      receiveStreamError,
+    ],
+  );
+
+  // ===================================================
+  // LOAD GROUP MEMBERS AND BUDDY CONFIGURATIONS
+  // ===================================================
+
+  useEffect(() => {
+    if (groupId == null) {
       setMembers([]);
+
       return;
     }
 
     let active = true;
-    const groupId = activeGroupId;
 
     const refreshMembers = async () => {
       try {
         const result = await getGroupMembers(groupId);
-        if (active) setMembers(result as BuddyGroupMember[]);
+
+        if (active) {
+          setMembers(result as BuddyGroupMember[]);
+        }
       } catch (error) {
         console.error("Unable to load group member Buddies:", error);
       }
     };
 
     void refreshMembers();
-    const onMembershipChange = () => void refreshMembers();
-    const onVisible = () => {
-      if (document.visibilityState === "visible") void refreshMembers();
+
+    const onMembershipChange = () => {
+      void refreshMembers();
     };
+
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        void refreshMembers();
+      }
+    };
+
     window.addEventListener("nomi:memberships-changed", onMembershipChange);
+
     document.addEventListener("visibilitychange", onVisible);
 
     return () => {
       active = false;
+
       window.removeEventListener(
         "nomi:memberships-changed",
         onMembershipChange,
       );
+
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [activeGroupId]);
+  }, [groupId]);
 
   // ===================================================
   // LOAD GROUP MESSAGES
   // ===================================================
 
   useEffect(() => {
-    let active = true;
-
     if (!threadId) {
       setMessages([]);
+
       setLoadingMessages(false);
 
       return;
     }
 
+    let active = true;
+
     const currentThreadId = threadId;
 
     async function loadMessages() {
       setLoadingMessages(true);
-      setMessages([]);
 
       try {
         const fetched = await getMessages(currentThreadId);
@@ -287,11 +918,13 @@ export function DashboardChat({ user, buddyConfig }: DashboardChatProps) {
 
         // Preserve real-time messages received
         // while the history request was loading.
-        setMessages((previous) => mergeMessages(fetched, previous));
+
+        mergeFetchedMessages(fetched);
       } catch (error) {
         if (active) {
           notify.error({
             title: "Unable to load messages",
+
             message: getApiError(error).message,
           });
         }
@@ -307,147 +940,501 @@ export function DashboardChat({ user, buddyConfig }: DashboardChatProps) {
     return () => {
       active = false;
     };
-  }, [threadId]);
+  }, [threadId, mergeFetchedMessages]);
 
   // ===================================================
-  // AUTO SCROLL
-  // ===================================================
-
-  useEffect(() => {
-    const viewport = viewportRef.current;
-
-    if (!viewport) return;
-
-    viewport.scrollTo({
-      top: viewport.scrollHeight,
-      behavior: "smooth",
-    });
-  }, [messages, loading, loadingMessages]);
-
-  // ===================================================
-  // PUSHER REAL-TIME MESSAGES
+  // PUSHER REAL-TIME MESSAGES AND STREAMING
   // ===================================================
 
   useEffect(() => {
-    if (!threadId) return;
+    if (!threadId) {
+      return;
+    }
 
-    const pusher = getPusherClient();
+    let active = true;
+
+    let pusher: ReturnType<typeof getPusherClient>;
+
+    try {
+      pusher = getPusherClient();
+    } catch (error) {
+      console.error("Unable to initialize Pusher:", error);
+
+      return;
+    }
 
     const channelName = `private-household-${threadId}`;
 
     const channel = pusher.subscribe(channelName);
 
+    // =========================================
+    // PERSISTED MESSAGE
+    // =========================================
+
     const onNewMessage = (data: unknown) => {
-      const incoming: any = normalizeMessage(data);
-
-      if (!incoming) return;
-
-      if (incoming.thread_id !== threadId) {
+      if (!active) {
         return;
       }
 
-      setMessages((previous) => mergeMessages(previous, [incoming]));
+      receivePersistedMessage(data);
     };
+
+    // =========================================
+    // STREAM START
+    // =========================================
+
+    const onStreamStart = (data: AssistantStreamEvent) => {
+      if (!active || !data) {
+        return;
+      }
+
+      receiveAssistantEvent({
+        ...data,
+        type: "start",
+      });
+    };
+
+    // =========================================
+    // STREAM CHUNK
+    // =========================================
+
+    const onStreamChunk = (data: AssistantStreamEvent) => {
+      if (!active || !data) {
+        return;
+      }
+
+      receiveAssistantEvent({
+        ...data,
+        type: "chunk",
+      });
+    };
+
+    // =========================================
+    // STREAM END
+    // =========================================
+
+    const onStreamEnd = (data: AssistantStreamEvent) => {
+      if (!active || !data) {
+        return;
+      }
+
+      receiveAssistantEvent({
+        ...data,
+        type: "end",
+      });
+    };
+
+    // =========================================
+    // STREAM ERROR
+    // =========================================
+
+    const onStreamError = (data: AssistantStreamEvent) => {
+      if (!active || !data) {
+        return;
+      }
+
+      receiveAssistantEvent({
+        ...data,
+        type: "error",
+      });
+    };
+
+    // =========================================
+    // SUBSCRIPTION SUCCESS
+    // =========================================
+
+    const onSubscriptionSucceeded = () => {
+      if (!active) {
+        return;
+      }
+
+      // Recover messages that may have arrived
+      // before the subscription was established.
+
+      void refreshMessages();
+    };
+
+    // =========================================
+    // SUBSCRIPTION ERROR
+    // =========================================
 
     const onSubscriptionError = (error: unknown) => {
       console.error("Pusher subscription failed:", error);
     };
 
+    // =========================================
+    // BIND EVENTS
+    // =========================================
+
     channel.bind("new-message", onNewMessage);
+
+    channel.bind("assistant-stream-start", onStreamStart);
+
+    channel.bind("assistant-stream-chunk", onStreamChunk);
+
+    channel.bind("assistant-stream-end", onStreamEnd);
+
+    channel.bind("assistant-stream-error", onStreamError);
+
+    channel.bind("pusher:subscription_succeeded", onSubscriptionSucceeded);
 
     channel.bind("pusher:subscription_error", onSubscriptionError);
 
+    // =========================================
+    // CLEANUP
+    // =========================================
+
     return () => {
+      active = false;
+
       channel.unbind("new-message", onNewMessage);
+
+      channel.unbind("assistant-stream-start", onStreamStart);
+
+      channel.unbind("assistant-stream-chunk", onStreamChunk);
+
+      channel.unbind("assistant-stream-end", onStreamEnd);
+
+      channel.unbind("assistant-stream-error", onStreamError);
+
+      channel.unbind("pusher:subscription_succeeded", onSubscriptionSucceeded);
 
       channel.unbind("pusher:subscription_error", onSubscriptionError);
 
       pusher.unsubscribe(channelName);
+
+      // Do not disconnect the shared Pusher
+      // client. Other dashboard components
+      // may still be using it.
     };
-  }, [threadId]);
+  }, [
+    threadId,
+    receivePersistedMessage,
+    receiveAssistantEvent,
+    refreshMessages,
+  ]);
 
   // ===================================================
-  // TEMPORARY CROSS-BROWSER SYNC FALLBACK
-  // Remove when Pusher delivery is verified.
+  // REMOVE ABANDONED STREAMS
   // ===================================================
 
   useEffect(() => {
-    if (!threadId) return;
+    const interval = window.setInterval(() => {
+      const now = Date.now();
+
+      const expiredStreams: string[] = [];
+
+      for (const [streamId, updatedAt] of streamActivityRef.current.entries()) {
+        if (now - updatedAt > STREAM_TIMEOUT) {
+          expiredStreams.push(streamId);
+        }
+      }
+
+      if (!expiredStreams.length) {
+        return;
+      }
+
+      for (const streamId of expiredStreams) {
+        markStreamCompleted(streamId);
+      }
+
+      // Recover any final messages that were
+      // persisted after the stream stopped.
+
+      void refreshMessages();
+    }, STREAM_CLEANUP_INTERVAL);
+
+    return () => {
+      window.clearInterval(interval);
+    };
+  }, [markStreamCompleted, refreshMessages]);
+
+  // ===================================================
+  // CROSS-BROWSER SYNC FALLBACK
+  // ===================================================
+
+  useEffect(() => {
+    if (!threadId) {
+      return;
+    }
 
     let active = true;
+
     let refreshing = false;
-    const currentThreadId = threadId;
 
     const refresh = async () => {
-      if (!active || refreshing) return;
+      if (!active || refreshing) {
+        return;
+      }
+
       refreshing = true;
+
       try {
-        const fetched = await getMessages(currentThreadId);
-        if (active) {
-          setMessages((previous) => mergeMessages(previous, fetched));
-        }
-      } catch (error) {
-        console.error("Unable to synchronize group messages:", error);
+        await refreshMessages();
       } finally {
         refreshing = false;
       }
     };
 
     const interval = window.setInterval(() => {
-      if (document.visibilityState === "visible") void refresh();
-    }, 3000);
+      if (document.visibilityState === "visible") {
+        void refresh();
+      }
+    }, MESSAGE_POLL_INTERVAL);
 
     const onVisible = () => {
-      if (document.visibilityState === "visible") void refresh();
+      if (document.visibilityState === "visible") {
+        void refresh();
+      }
     };
+
     document.addEventListener("visibilitychange", onVisible);
 
     return () => {
       active = false;
+
       window.clearInterval(interval);
+
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [threadId]);
+  }, [threadId, refreshMessages]);
 
   // ===================================================
   // SEND MESSAGE
   // ===================================================
 
-  const handleSend = async (value: string) => {
-    const text = value.trim();
+  const handleSend = useCallback(
+    async (value: string) => {
+      const text = value.trim();
 
-    if (!text || !threadId || sendingRef.current || loadingMessages) {
-      return;
-    }
-
-    sendingRef.current = true;
-    setLoading(true);
-
-    try {
-      const sentThreadId = threadId;
-      await getAIResponseStream(text, sentThreadId);
-
-      // Update immediately after the request persists messages.
-      // Avoid inserting a previous group's messages if the user switched groups.
-      const latest = await getMessages(sentThreadId);
-      if (useGroupStore.getState().activeGroupId === activeGroup?.id) {
-        setMessages((previous) => mergeMessages(previous, latest));
+      if (!text || !threadId || sendingRef.current || loadingMessages) {
+        return;
       }
-    } catch (error) {
-      notify.error({
-        title: "Unable to send or refresh messages",
-        message: getApiError(error).message,
-      });
-    } finally {
-      sendingRef.current = false;
-      setLoading(false);
-    }
-  };
 
-  const visibleMessages = messages.filter(
-    (message) =>
-      message.role !== "assistant" || Boolean(message.content?.trim()),
+      sendingRef.current = true;
+
+      stickToBottomRef.current = true;
+
+      currentUserMessageIdRef.current = null;
+
+      setLoading(true);
+
+      setResponseReceived(false);
+
+      const sentThreadId = threadId;
+
+      // =======================================
+      // HTTP STREAM EVENT HANDLER
+      // =======================================
+
+      const onEvent = (event: ChatStreamEvent) => {
+        if (!mountedRef.current) {
+          return;
+        }
+
+        switch (event.type) {
+          // ===================================
+          // REQUEST ACCEPTED
+          // ===================================
+
+          case "accepted": {
+            break;
+          }
+
+          // ===================================
+          // PERSISTED MESSAGE
+          // ===================================
+
+          case "message": {
+            const incoming = normalizeMessage(event.message, sentThreadId);
+
+            if (!incoming) {
+              return;
+            }
+
+            if (incoming.thread_id !== sentThreadId) {
+              return;
+            }
+
+            if (
+              incoming.role === "user" &&
+              String(incoming.sender_id) === senderId
+            ) {
+              currentUserMessageIdRef.current = String(incoming.id);
+            }
+
+            if (incoming.role === "assistant") {
+              setResponseReceived(true);
+            }
+
+            receivePersistedMessage(incoming);
+
+            break;
+          }
+
+          // ===================================
+          // ASSISTANT STREAM EVENTS
+          // ===================================
+
+          case "start":
+          case "chunk":
+          case "end":
+          case "error": {
+            if (event.threadId !== sentThreadId) {
+              return;
+            }
+
+            // HTTP events belong to the current
+            // request, unlike shared Pusher events.
+
+            setResponseReceived(true);
+
+            receiveAssistantEvent(event);
+
+            break;
+          }
+
+          // ===================================
+          // HOUSEHOLD-ONLY MESSAGE
+          // ===================================
+
+          case "silent": {
+            // Nomi intentionally does not respond.
+
+            setResponseReceived(true);
+
+            break;
+          }
+
+          // ===================================
+          // REQUEST COMPLETED
+          // ===================================
+
+          case "done": {
+            setResponseReceived(true);
+
+            break;
+          }
+
+          // ===================================
+          // REQUEST ERROR
+          // ===================================
+
+          case "request_error": {
+            setResponseReceived(true);
+
+            break;
+          }
+        }
+      };
+
+      try {
+        // Real HTTP streaming.
+        //
+        // The callback is executed as each
+        // NDJSON event arrives from the server.
+
+        await getAIResponseStream(text, sentThreadId, onEvent);
+
+        if (!mountedRef.current) {
+          return;
+        }
+
+        setResponseReceived(true);
+
+        // Final synchronization ensures that
+        // all persisted messages are available.
+
+        await refreshMessages();
+      } catch (error) {
+        if (mountedRef.current) {
+          setResponseReceived(true);
+
+          notify.error({
+            title: "Unable to complete response",
+
+            message: getApiError(error).message,
+          });
+
+          // Do not automatically resend.
+          //
+          // Grocery operations may already
+          // have succeeded on the server.
+
+          void refreshMessages();
+        }
+      } finally {
+        sendingRef.current = false;
+
+        currentUserMessageIdRef.current = null;
+
+        if (mountedRef.current) {
+          setLoading(false);
+        }
+      }
+    },
+    [
+      threadId,
+      senderId,
+      loadingMessages,
+      receivePersistedMessage,
+      receiveAssistantEvent,
+      refreshMessages,
+    ],
   );
+
+  // ===================================================
+  // BUILD VISIBLE MESSAGES
+  // ===================================================
+
+  const persistedStreamIds = useMemo(() => {
+    return new Set(
+      messages
+        .filter((message) => message.role === "assistant")
+        .map(getMessageStreamId)
+        .filter((id): id is string => id !== null),
+    );
+  }, [messages]);
+
+  const activeStreams = useMemo(() => {
+    return Object.values(streamingMessages).filter(
+      (stream) =>
+        stream.threadId === threadId &&
+        !persistedStreamIds.has(stream.streamId),
+    );
+  }, [streamingMessages, threadId, persistedStreamIds]);
+
+  const visibleMessages = useMemo(() => {
+    const temporaryMessages: ChatMessage[] = activeStreams.map((stream) => ({
+      id: `stream-${stream.streamId}`,
+
+      thread_id: stream.threadId,
+
+      role: "assistant",
+
+      sender_id: "assistant",
+
+      content: stream.content,
+
+      created_at: stream.createdAt,
+
+      metadata: {
+        stream_id: stream.streamId,
+        is_streaming: true,
+      },
+    }));
+
+    return [
+      ...messages.filter(
+        (message) =>
+          message.role !== "assistant" || Boolean(message.content?.trim()),
+      ),
+
+      ...temporaryMessages,
+    ].sort(compareMessages);
+  }, [messages, activeStreams]);
+
+  const showThinking = loading && !responseReceived;
 
   // ===================================================
   // RENDER
@@ -458,30 +1445,74 @@ export function DashboardChat({ user, buddyConfig }: DashboardChatProps) {
       bg={BACKGROUND}
       style={{
         flex: 1,
+
         minHeight: 0,
+
+        minWidth: 0,
+
         display: "flex",
+
         flexDirection: "column",
+
         overflow: "hidden",
       }}
     >
+      {/* =====================================
+          MESSAGE SCROLL AREA
+          ===================================== */}
+
       <ScrollArea
         style={{
           flex: 1,
           minHeight: 0,
+          minWidth: 0,
         }}
         viewportRef={viewportRef}
+        onScrollPositionChange={handleScrollPositionChange}
         type="auto"
-        px={{ base: 14, sm: 28 }}
-        py={22}
+        px={{
+          base: 14,
+          sm: 28,
+        }}
+        py={{
+          base: 18,
+          sm: 24,
+        }}
       >
-        <Stack maw={900} mx="auto" gap={20} pb={16}>
+        <Stack maw={900} mx="auto" gap={24} pb={20} miw={0}>
+          {/* =================================
+              LOADING CONVERSATION
+              ================================= */}
+
           {loadingMessages && (
-            <Text ta="center" c={MUTED} fz={13}>
+            <Text ta="center" c={MUTED} fz={13} py={20}>
               Loading conversation...
             </Text>
           )}
 
-          {!loadingMessages && visibleMessages.length === 0 && (
+          {/* =================================
+              NO GROUP SELECTED
+              ================================= */}
+
+          {!loadingMessages && !threadId && (
+            <Stack align="center" gap={12} py={60}>
+              <NomiAvatar size={56} />
+
+              <Title order={3} c={TEXT} ta="center">
+                Welcome to Nomi
+              </Title>
+
+              <Text c={MUTED} fz={14} ta="center" maw={340}>
+                Select a group to start a conversation.
+              </Text>
+            </Stack>
+          )}
+
+          {/* =================================
+              EMPTY CONVERSATION
+              ================================= */}
+
+          {!loadingMessages && threadId && visibleMessages.length === 0 && (
             <Stack
               align="center"
               gap={0}
@@ -490,6 +1521,10 @@ export function DashboardChat({ user, buddyConfig }: DashboardChatProps) {
                 sm: 65,
               }}
             >
+              <Box mb={22}>
+                <NomiAvatar size={64} />
+              </Box>
+
               <Title
                 order={2}
                 ta="center"
@@ -503,7 +1538,7 @@ export function DashboardChat({ user, buddyConfig }: DashboardChatProps) {
                   letterSpacing: "-0.9px",
                 }}
               >
-                Hi {user.name.split(" ")[0]}, I'm Nomi.
+                Hi {user.name.split(" ")[0]},{" I'm Nomi."}
               </Title>
 
               <Text mt={12} maw={440} ta="center" c={MUTED} fz={14} lh={1.7}>
@@ -527,7 +1562,7 @@ export function DashboardChat({ user, buddyConfig }: DashboardChatProps) {
                   return (
                     <UnstyledButton
                       key={suggestion.title}
-                      disabled={loading}
+                      disabled={loading || !threadId}
                       onClick={() => void handleSend(suggestion.prompt)}
                     >
                       <Paper
@@ -537,6 +1572,7 @@ export function DashboardChat({ user, buddyConfig }: DashboardChatProps) {
                         h="100%"
                         style={{
                           border: `1px solid ${BORDER}`,
+
                           transition: "border-color 150ms ease",
                         }}
                       >
@@ -557,10 +1593,14 @@ export function DashboardChat({ user, buddyConfig }: DashboardChatProps) {
             </Stack>
           )}
 
+          {/* =================================
+              CHAT MESSAGES
+              ================================= */}
+
           {visibleMessages.map((message) => {
-            // =======================================
+            // ===============================
             // SYSTEM MESSAGES
-            // =======================================
+            // ===============================
 
             if (message.role === "system") {
               const EventIcon = getSystemEventIcon(message);
@@ -568,7 +1608,11 @@ export function DashboardChat({ user, buddyConfig }: DashboardChatProps) {
               const timestamp = getTimestamp(message);
 
               return (
-                <Group key={message.id} justify="center" wrap="nowrap">
+                <Group
+                  key={`system-${message.id}`}
+                  justify="center"
+                  wrap="nowrap"
+                >
                   <Paper
                     radius="xl"
                     px={14}
@@ -576,6 +1620,7 @@ export function DashboardChat({ user, buddyConfig }: DashboardChatProps) {
                     bg="#E8EEE9"
                     style={{
                       maxWidth: "100%",
+
                       border: `1px solid ${BORDER}`,
                     }}
                   >
@@ -605,6 +1650,7 @@ export function DashboardChat({ user, buddyConfig }: DashboardChatProps) {
                           c={MUTED}
                           style={{
                             whiteSpace: "nowrap",
+
                             flexShrink: 0,
                           }}
                         >
@@ -617,14 +1663,17 @@ export function DashboardChat({ user, buddyConfig }: DashboardChatProps) {
               );
             }
 
-            // =======================================
-            // NORMAL CHAT MESSAGES
-            // =======================================
+            // ===============================
+            // NORMAL CHAT MESSAGE
+            // ===============================
 
             const isAssistant = message.role === "assistant";
 
             const isMine =
               !isAssistant && String(message.sender_id) === senderId;
+
+            const isStreaming =
+              isAssistant && message.metadata?.is_streaming === true;
 
             const member = members.find(
               (item) => String(item.user_id) === String(message.sender_id),
@@ -638,57 +1687,132 @@ export function DashboardChat({ user, buddyConfig }: DashboardChatProps) {
 
             const timestamp = getTimestamp(message);
 
+            const streamId = getMessageStreamId(message);
+
+            // CRITICAL:
+            //
+            // The streaming message and final
+            // persisted message must use the
+            // same React key.
+            //
+            // This allows NomiResponse to retain
+            // its progressive rendering state.
+
+            const messageKey = streamId
+              ? `assistant-${streamId}`
+              : `message-${message.id}`;
+
             return (
-              <Group
-                key={message.id}
-                align="flex-end"
+              <Flex
+                key={messageKey}
+                align={isAssistant ? "flex-start" : "flex-end"}
                 justify={isMine ? "flex-end" : "flex-start"}
                 wrap="nowrap"
-                gap={10}
+                gap={{
+                  base: 8,
+                  sm: 12,
+                }}
+                style={{
+                  minWidth: 0,
+                  width: "100%",
+                }}
               >
-                {!isMine &&
-                  (isAssistant ? (
-                    <NomiAvatar size={34} />
-                  ) : (
-                    <BuddyUserAvatar
-                      config={member?.buddy_config ?? null}
-                      name={senderName}
-                      size={34}
-                    />
-                  ))}
+                {/* =========================
+                    SENDER AVATAR
+                    ========================= */}
 
-                <Stack
-                  gap={5}
-                  style={{
-                    maxWidth: "min(75%, 680px)",
-                    minWidth: 0,
-                    alignItems: isMine ? "flex-end" : "flex-start",
-                  }}
-                >
-                  <Text px={5} fz={11} fw={650} c={isAssistant ? GREEN : MUTED}>
-                    {senderName}
-                  </Text>
-
-                  <Paper
-                    px={16}
-                    py={12}
-                    radius="lg"
-                    bg={isMine ? GREEN : isAssistant ? "#FFFFFF" : "#E9EBE6"}
+                {!isMine && (
+                  <Box
                     style={{
-                      border: isAssistant ? `1px solid ${BORDER}` : "none",
-                      borderBottomRightRadius: isMine ? 5 : undefined,
-                      borderBottomLeftRadius: !isMine ? 5 : undefined,
-                      overflowWrap: "anywhere",
-                      maxWidth: "100%",
+                      flexShrink: 0,
                     }}
                   >
                     {isAssistant ? (
-                      <Box className="markdown-body" c={TEXT} fz={14} lh={1.7}>
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                          {message.content}
-                        </ReactMarkdown>
-                      </Box>
+                      <NomiAvatar size={34} />
                     ) : (
+                      <BuddyUserAvatar
+                        config={member?.buddy_config ?? null}
+                        name={senderName}
+                        size={34}
+                      />
+                    )}
+                  </Box>
+                )}
+
+                {/* =========================
+                    MESSAGE CONTENT
+                    ========================= */}
+
+                <Stack
+                  gap={6}
+                  style={{
+                    flex: isAssistant ? 1 : undefined,
+
+                    width: isAssistant ? "calc(100% - 46px)" : undefined,
+
+                    maxWidth: isAssistant ? "100%" : "min(80%, 680px)",
+
+                    minWidth: 0,
+
+                    alignItems: isMine ? "flex-end" : "flex-start",
+                  }}
+                >
+                  {/* Sender name */}
+
+                  <Text
+                    px={isAssistant ? 0 : 5}
+                    fz={12}
+                    fw={650}
+                    c={isAssistant ? GREEN : MUTED}
+                  >
+                    {senderName}
+                  </Text>
+
+                  {/* =======================
+                      NOMI RESPONSE
+                      ======================= */}
+
+                  {isAssistant ? (
+                    <Box
+                      w="100%"
+                      miw={0}
+                      style={{
+                        overflowWrap: "anywhere",
+                      }}
+                    >
+                      {isStreaming && !message.content ? (
+                        <ProcessingIndicator />
+                      ) : (
+                        <NomiResponse
+                          content={message.content}
+                          streaming={isStreaming}
+                          onUpdate={scrollToBottom}
+                        />
+                      )}
+                    </Box>
+                  ) : (
+                    /* =====================
+                       HUMAN MESSAGE BUBBLE
+                       ===================== */
+
+                    <Paper
+                      px={{
+                        base: 13,
+                        sm: 16,
+                      }}
+                      py={11}
+                      radius="lg"
+                      bg={isMine ? GREEN : "#E9EBE6"}
+                      style={{
+                        borderBottomRightRadius: isMine ? 5 : undefined,
+
+                        borderBottomLeftRadius: !isMine ? 5 : undefined,
+
+                        overflowWrap: "anywhere",
+
+                        maxWidth: "100%",
+                      }}
+                    >
                       <Text
                         fz={14}
                         lh={1.65}
@@ -699,56 +1823,76 @@ export function DashboardChat({ user, buddyConfig }: DashboardChatProps) {
                       >
                         {message.content}
                       </Text>
-                    )}
-                  </Paper>
+                    </Paper>
+                  )}
 
-                  {timestamp && (
-                    <Text fz={10} c={MUTED} px={5}>
+                  {/* Timestamp */}
+
+                  {timestamp && !isStreaming && (
+                    <Text fz={10} c={MUTED} px={isAssistant ? 0 : 5}>
                       {timestamp}
                     </Text>
                   )}
                 </Stack>
 
+                {/* =========================
+                    CURRENT USER AVATAR
+                    ========================= */}
+
                 {isMine && (
-                  <BuddyUserAvatar
-                    config={buddyConfig}
-                    name={user.name}
-                    size={34}
-                  />
+                  <Box
+                    style={{
+                      flexShrink: 0,
+                    }}
+                  >
+                    <BuddyUserAvatar
+                      config={buddyConfig}
+                      name={user.name}
+                      size={34}
+                    />
+                  </Box>
                 )}
-              </Group>
+              </Flex>
             );
           })}
 
-          {loading && (
-            <Group align="flex-end" gap={10} wrap="nowrap">
-              <NomiAvatar size={34} />
+          {/* =================================
+              NOMI PROCESSING INDICATOR
+              ================================= */}
 
-              <Stack gap={5}>
-                <Text px={5} fz={11} fw={650} c={GREEN}>
+          {showThinking && (
+            <Flex
+              align="flex-start"
+              gap={{
+                base: 8,
+                sm: 12,
+              }}
+              wrap="nowrap"
+            >
+              <Box
+                style={{
+                  flexShrink: 0,
+                }}
+              >
+                <NomiAvatar size={34} />
+              </Box>
+
+              <Stack gap={6}>
+                <Text fz={12} fw={650} c={GREEN}>
                   Nomi
                 </Text>
 
-                <Paper
-                  px={16}
-                  py={12}
-                  radius="lg"
-                  bg="white"
-                  style={{
-                    border: `1px solid ${BORDER}`,
-                  }}
-                >
-                  <Text fz={13} c={MUTED}>
-                    Thinking...
-                  </Text>
-                </Paper>
+                <ProcessingIndicator />
               </Stack>
-            </Group>
+            </Flex>
           )}
         </Stack>
       </ScrollArea>
 
-      {/* Message composer */}
+      {/* =====================================
+          MESSAGE COMPOSER
+          ===================================== */}
+
       <Box
         px={{
           base: 14,
@@ -769,7 +1913,7 @@ export function DashboardChat({ user, buddyConfig }: DashboardChatProps) {
             onSend={handleSend}
             sending={loading}
             disabled={!threadId || loadingMessages}
-            groupName={activeGroup?.name}
+            groupName={groupName}
           />
 
           <Text ta="center" mt={10} c={MUTED} fz={10}>

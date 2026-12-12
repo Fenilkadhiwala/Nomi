@@ -1,0 +1,50 @@
+import type { UserMemoryContext, MemoryAgentResult } from "./user/types";
+
+export type UserContext = {
+  id: number;
+  name: string;
+  firstName: string;
+};
+
+export type GroupMemberContext = {
+  id: number;
+  name: string;
+  role: string;
+};
+
+export type GroupContext = {
+  id: number;
+  name: string;
+  householdId: number | null;
+  householdName: string | null;
+  type: "household" | "private";
+  isDefault: boolean;
+  members: GroupMemberContext[];
+};
+
+export type ConversationMessage = {
+  id: number;
+  senderId: string;
+  senderName: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  createdAt: string;
+};
+
+export type ConversationContext = {
+  threadId: string;
+
+  currentMessageId: number;
+
+  currentUser: UserContext;
+
+  group: GroupContext;
+
+  conversationHistory: ConversationMessage[];
+
+  userMemories: UserMemoryContext[];
+
+  memoryResult?: MemoryAgentResult;
+
+  memoryProcessingFailed?: boolean;
+};

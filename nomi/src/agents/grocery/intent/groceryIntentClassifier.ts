@@ -1,0 +1,524 @@
+import { HumanMessage, SystemMessage } from "@langchain/core/messages";
+import { ZodError } from "zod";
+
+// import { llm } from "@/src/lib/langchain/chat";
+
+import {
+  extractAIText,
+  formatAIResponse,
+} from "@/src/lib/langchain/formatResponse";
+
+import type { ConversationContext } from "@/src/lib/memory/types";
+
+import type { PendingProductGroup } from "@/src/lib/graph/state";
+
+import { groceryIntentClassificationSchema } from "./schema";
+
+import { groceryIntentClassifierPrompt } from "./prompts";
+
+import type {
+  GroceryIntent,
+  GroceryOperation,
+  GroceryIntentClassification,
+} from "./types";
+
+const MAX_CLASSIFICATION_ATTEMPTS = 2;
+
+import { llm } from "@/src/lib/langchain/chat";
+
+// ========================================
+// 1. NORMALIZE REQUEST
+// ========================================
+
+function normalizeRequest(message: string): string {
+  return message
+    .trim()
+    .toLowerCase()
+    .replace(/[’‘]/g, "'")
+    .replace(/\s+/g, " ")
+    .replace(/[.!?]+$/g, "")
+    .trim();
+}
+
+// ========================================
+// 2. NORMALIZE PRODUCT HINT
+// ========================================
+
+function normalizeProductHint(itemHint: string): string {
+  const normalized = itemHint.trim().replace(/\s+/g, " ");
+
+  const aliases: Record<string, string> = {
+    breads: "bread",
+    milks: "milk",
+    rices: "rice",
+    butters: "butter",
+    pastas: "pasta",
+  };
+
+  return aliases[normalized.toLowerCase()] ?? normalized;
+}
+
+// ========================================
+// 3. BUILD CLASSIFICATION RESULT
+// ========================================
+
+function createDeterministicResult(
+  intent: GroceryIntent,
+  request: string,
+  allowPersonalization = false,
+  itemHint: string | null = null,
+  quantity: number | null = null,
+): GroceryIntentClassification {
+  const validated = groceryIntentClassificationSchema.parse({
+    operations: [
+      {
+        intent,
+        request,
+        itemHint,
+        quantity,
+        allowPersonalization,
+      },
+    ],
+
+    requiresClarification: false,
+
+    clarificationQuestion: null,
+  });
+
+  return {
+    ...validated,
+
+    source: "deterministic",
+  };
+}
+
+// ========================================
+// 4. DETECT COMPLEX REQUESTS
+// ========================================
+
+function isComplexRequest(message: string): boolean {
+  return (
+    /\b(and|then|also|but|or|if|unless|except|before|after)\b/i.test(message) ||
+    /\b(don't|do not|never|without|not|maybe|instead)\b/i.test(message) ||
+    /[,;:\n]/.test(message) ||
+    /[.!?]\s+\S/.test(message)
+  );
+}
+
+// ========================================
+// 5. EXTRACT CATALOG PRODUCT
+// ========================================
+
+function extractCatalogItemHint(message: string): string | null {
+  const catalogPatterns = [
+    /^(?:do you have|have you got) (.+)$/,
+
+    /^what (?:types|kinds|brands|varieties) of (.+) (?:do you have|are available)$/,
+
+    /^which (.+) brands do you have$/,
+
+    /^what (.+) do you have$/,
+
+    /^(?:is|are) (.+) available$/,
+
+    /^how much (?:does|do) (.+) cost$/,
+
+    /^(?:show|list) (?:me )?available (.+)$/,
+  ];
+
+  for (const pattern of catalogPatterns) {
+    const match = message.match(pattern);
+
+    if (!match?.[1]) {
+      continue;
+    }
+
+    const itemHint = normalizeProductHint(
+      match[1].replace(/^(?:any|some|a|an)\s+/i, "").trim(),
+    );
+
+    if (
+      !itemHint ||
+      itemHint.length > 300 ||
+      /^(it|that|this|them|those|these|anything|something|options)$/i.test(
+        itemHint,
+      )
+    ) {
+      return null;
+    }
+
+    return itemHint;
+  }
+
+  return null;
+}
+
+// ========================================
+// 6. DETERMINISTIC CLASSIFICATION
+// ========================================
+
+export function classifyDeterministically(
+  userMessage: string,
+): GroceryIntentClassification | null {
+  const message = normalizeRequest(userMessage);
+
+  if (!message || userMessage.length > 2000) {
+    return null;
+  }
+
+  // Inspect both original and normalized text so
+  // newline-separated requests remain complex.
+  if (isComplexRequest(userMessage) || isComplexRequest(message)) {
+    return null;
+  }
+
+  // ======================================
+  // CLEAR CART
+  // ======================================
+
+  const clearCartPatterns = [
+    /^(please )?(clear|empty) (my|our|the) cart$/,
+
+    /^(please )?(remove|delete) (everything|all items) from (my|our|the) cart$/,
+  ];
+
+  if (clearCartPatterns.some((pattern) => pattern.test(message))) {
+    return createDeterministicResult("clear_cart", userMessage);
+  }
+
+  // ======================================
+  // VIEW CART
+  // ======================================
+
+  const viewCartPatterns = [
+    /^(please )?(show|view|display|list|check) (me )?(my|our|the) cart$/,
+
+    /^(what's|what is) in (my|our|the) cart$/,
+
+    /^show (me )?(my|our|the) updated cart$/,
+
+    /^list everything in (my|our|the) cart$/,
+  ];
+
+  if (viewCartPatterns.some((pattern) => pattern.test(message))) {
+    return createDeterministicResult("view_cart", userMessage);
+  }
+
+  // ======================================
+  // CART INQUIRY
+  // ======================================
+
+  const cartInquiryPatterns = [
+    /^(do|does) (we|i|our household) have .+ in (my|our|the) cart$/,
+
+    /^(is|are) .+ (already )?in (my|our|the) cart$/,
+
+    /^how many .+ (did i add|are in (my|our|the) cart)$/,
+
+    /^did (i|we|someone) add .+$/,
+
+    /^who added .+$/,
+
+    /^(what is|what's) (my|our|the) cart total$/,
+
+    /^how much is (my|our|the) cart total$/,
+  ];
+
+  if (cartInquiryPatterns.some((pattern) => pattern.test(message))) {
+    return createDeterministicResult("cart_inquiry", userMessage);
+  }
+
+  // ======================================
+  // PRODUCT CATALOG INQUIRY
+  // ======================================
+
+  const hasNonCatalogReference =
+    /\b(cart|basket|order|delivery|payment|expense|preference|preferences|memory|memories|history|account|access|information|data|idea|ideas|advice|recipe|recipes)\b/i.test(
+      message,
+    );
+
+  const hasPersonalReference =
+    /\b(my|mine|our|saved|remembered|favorite|usual)\b/i.test(message);
+
+  if (!hasNonCatalogReference && !hasPersonalReference) {
+    const itemHint = extractCatalogItemHint(message);
+
+    if (itemHint) {
+      return createDeterministicResult(
+        "product_inquiry",
+        userMessage,
+        false,
+        itemHint,
+        null,
+      );
+    }
+  }
+
+  // ======================================
+  // QUANTITY CHANGES
+  // ======================================
+
+  const quantityPatterns = [
+    /^(please )?(increase|decrease|reduce) .+ by \d+$/,
+
+    /^(please )?(change|set|update) .+ quantity to \d+$/,
+
+    /^(please )?add \d+ more .+$/,
+
+    /^(please )?remove \d+ .+$/,
+  ];
+
+  if (quantityPatterns.some((pattern) => pattern.test(message))) {
+    return createDeterministicResult("change_quantity", userMessage);
+  }
+
+  // Additions, removals, selections and complex
+  // requests are interpreted by the LLM.
+
+  return null;
+}
+
+// ========================================
+// 7. ENFORCE OPERATION POLICY
+// ========================================
+
+function enforceOperationPolicy(
+  operations: GroceryOperation[],
+): GroceryOperation[] {
+  return operations.map((operation) => ({
+    ...operation,
+
+    itemHint: operation.itemHint
+      ? normalizeProductHint(operation.itemHint)
+      : null,
+
+    quantity: operation.quantity ?? null,
+
+    allowPersonalization:
+      operation.intent === "add_item" &&
+      operation.allowPersonalization === true,
+  }));
+}
+
+// ========================================
+// 8. PARSE LLM RESPONSE
+// ========================================
+
+function parseClassification(rawText: string) {
+  const cleaned = formatAIResponse(rawText)
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+
+  const parsed = JSON.parse(cleaned);
+
+  return groceryIntentClassificationSchema.parse(parsed);
+}
+
+// ========================================
+// 9. SAFE FALLBACK
+// ========================================
+
+function createFallbackResult(): GroceryIntentClassification {
+  return {
+    operations: [],
+
+    requiresClarification: true,
+
+    clarificationQuestion:
+      "Could you clarify what you'd like me to do with your groceries?",
+
+    source: "fallback",
+  };
+}
+
+// ========================================
+// 10. MAIN CLASSIFIER
+// ========================================
+
+export async function classifyGroceryIntent(
+  userMessage: string,
+
+  pendingOptions: PendingProductGroup[],
+
+  conversationContext: ConversationContext,
+): Promise<GroceryIntentClassification> {
+  const message = userMessage.trim();
+
+  if (!message) {
+    return createFallbackResult();
+  }
+
+  // ======================================
+  // FIRST: DETERMINISTIC CLASSIFICATION
+  // ======================================
+
+  const deterministicResult = classifyDeterministically(message);
+
+  if (deterministicResult) {
+    if (process.env.NODE_ENV === "development") {
+      console.log("GROCERY INTENT CLASSIFICATION:", {
+        source: deterministicResult.source,
+
+        operations: deterministicResult.operations.map((operation) => ({
+          intent: operation.intent,
+
+          itemHint: operation.itemHint,
+
+          quantity: operation.quantity,
+
+          allowPersonalization: operation.allowPersonalization,
+        })),
+      });
+    }
+
+    return deterministicResult;
+  }
+
+  // ======================================
+  // SECOND: PREPARE LLM CONTEXT
+  // ======================================
+
+  const classificationContext = {
+    currentUser: {
+      id: conversationContext.currentUser.id,
+
+      name: conversationContext.currentUser.name,
+    },
+
+    currentRequest: message,
+
+    pendingProductOptions: pendingOptions.map((group) => ({
+      itemIndex: group.itemIndex,
+
+      itemHint: group.itemHint,
+
+      quantity: group.quantity,
+
+      products: group.products.map((product) => ({
+        name: product.name,
+
+        brand: product.brand,
+
+        packSize: product.pack_size,
+      })),
+    })),
+
+    conversationHistory: conversationContext.conversationHistory
+      .slice(-10)
+      .map((entry) => ({
+        senderId: entry.senderId,
+
+        senderName: entry.senderName,
+
+        role: entry.role,
+
+        content: entry.content,
+      })),
+  };
+
+  // ======================================
+  // THIRD: LLM CLASSIFICATION WITH RETRY
+  // ======================================
+
+  for (let attempt = 0; attempt < MAX_CLASSIFICATION_ATTEMPTS; attempt++) {
+    try {
+      const retryInstructions =
+        attempt > 0
+          ? `
+The previous response was invalid.
+
+Return only valid JSON matching the required
+output structure.
+
+Every operation must contain:
+intent, request, itemHint, quantity,
+and allowPersonalization.
+
+Every add_item operation must contain one
+product and a positive integer quantity.
+
+Every product_inquiry operation must contain
+one product and a null quantity.
+
+Do not combine independent products.
+
+Do not include Markdown or explanations.
+          `.trim()
+          : "";
+
+      const response = await llm.invoke([
+        new SystemMessage(
+          [groceryIntentClassifierPrompt, retryInstructions]
+            .filter(Boolean)
+            .join("\n\n"),
+        ),
+
+        new HumanMessage(JSON.stringify(classificationContext)),
+      ]);
+
+      const rawText = extractAIText(response.content);
+
+      const parsed = parseClassification(rawText);
+
+      // Never return executable operations when
+      // the classification requires clarification.
+      const operations = parsed.requiresClarification
+        ? []
+        : enforceOperationPolicy(parsed.operations);
+
+      const result: GroceryIntentClassification = {
+        operations,
+
+        requiresClarification: parsed.requiresClarification,
+
+        clarificationQuestion: parsed.clarificationQuestion,
+
+        source: "llm",
+      };
+
+      if (process.env.NODE_ENV === "development") {
+        console.log("GROCERY INTENT CLASSIFICATION:", {
+          source: result.source,
+
+          operations: result.operations.map((operation) => ({
+            intent: operation.intent,
+
+            itemHint: operation.itemHint,
+
+            quantity: operation.quantity,
+
+            allowPersonalization: operation.allowPersonalization,
+          })),
+
+          requiresClarification: result.requiresClarification,
+        });
+      }
+
+      return result;
+    } catch (error) {
+      if (process.env.NODE_ENV === "development" && error instanceof ZodError) {
+        console.error(
+          "Grocery classification validation issues:",
+          error.issues.map((issue) => ({
+            path: issue.path,
+            code: issue.code,
+          })),
+        );
+      }
+      console.error(
+        `Grocery intent classification attempt ${attempt + 1} failed:`,
+
+        error instanceof Error ? error.name : "Unknown error",
+      );
+    }
+  }
+
+  // ======================================
+  // FOURTH: FAIL SAFELY
+  // ======================================
+
+  console.warn("Grocery intent classification failed.");
+
+  return createFallbackResult();
+}

@@ -1,11 +1,20 @@
 import { Client } from "@modelcontextprotocol/client";
+
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+
+import type { AgentContext } from "@/src/types/agentContext";
 
 export class GroceryMCPClient {
   private client: Client;
   private transport: StdioClientTransport;
 
-  constructor() {
+  private readonly context: AgentContext;
+
+  constructor(context: AgentContext) {
+    this.context = Object.freeze({
+      ...context,
+    });
+
     this.client = new Client({
       name: "nomi-grocery-client",
       version: "1.0.0",
@@ -17,150 +26,135 @@ export class GroceryMCPClient {
     });
   }
 
+  // ==========================================
+  // CONNECT
+  // ==========================================
+
   async connect() {
     await this.client.connect(this.transport);
   }
 
-  async updateCartQuantity(cartItemId: any, quantity: any) {
+  // ==========================================
+  // SHARED MCP TOOL EXECUTION
+  // ==========================================
+
+  private async executeTool(
+    name: string,
+    args: Record<string, unknown>,
+    includeContext = true,
+  ) {
+    const toolArguments = includeContext
+      ? {
+          ...args,
+
+          // Trusted context always takes precedence.
+          groupId: this.context.groupId,
+          userId: this.context.userId,
+        }
+      : args;
+
     const result = await this.client.callTool({
-      name: "update_cart_quantity",
-      arguments: {
-        cartItemId,
-        quantity,
-      },
+      name,
+      arguments: toolArguments,
     });
 
-    if (result.isError) {
-      throw new Error("update_cart_quantity failed");
+    const content = Array.isArray(result.content) ? result.content : [];
+
+    const textContent = content.find((item) => item.type === "text");
+
+    if (
+      !textContent ||
+      !("text" in textContent) ||
+      typeof textContent.text !== "string"
+    ) {
+      throw new Error(`Invalid ${name} response`);
     }
 
-    const textContent = result.content.find(
-      (item: any) => item.type === "text",
-    );
+    let parsedResult: any;
 
-    if (!textContent || !("text" in textContent)) {
-      throw new Error("Invalid search_products response");
+    try {
+      parsedResult = JSON.parse(textContent.text);
+    } catch {
+      throw new Error(`Invalid JSON returned by ${name}`);
     }
-
-    return JSON.parse(textContent.text);
-  }
-
-  async adjustCartQuantity(cartItemId: any, quantity: any) {
-    const result = await this.client.callTool({
-      name: "adjust_cart_quantity",
-      arguments: {
-        cartItemId,
-        quantity,
-      },
-    });
 
     if (result.isError) {
-      throw new Error("adjust_cart_quantity failed");
+      throw new Error(parsedResult?.error ?? `${name} failed`);
     }
 
-    const textContent = result.content.find(
-      (item: any) => item.type === "text",
-    );
-
-    if (!textContent || !("text" in textContent)) {
-      throw new Error("Invalid search_products response");
-    }
-
-    return JSON.parse(textContent.text);
+    return parsedResult;
   }
 
-  async removeFromCart(cartItemId: any) {
-    const result = await this.client.callTool({
-      name: "remove_from_cart",
-      arguments: {
-        cartItemId,
-      },
-    });
-
-    if (result.isError) {
-      throw new Error("remove_from_cart failed");
-    }
-
-    const textContent = result.content.find(
-      (item: any) => item.type === "text",
-    );
-
-    if (!textContent || !("text" in textContent)) {
-      throw new Error("Invalid search_products response");
-    }
-
-    return JSON.parse(textContent.text);
-  }
+  // ==========================================
+  // SEARCH PRODUCTS
+  // ==========================================
 
   async searchProducts(itemHint: string) {
-    const result = await this.client.callTool({
-      name: "search_products",
-      arguments: {
+    return this.executeTool(
+      "search_products",
+      {
         itemHint,
       },
-    });
-
-    if (result.isError) {
-      throw new Error("search_products failed");
-    }
-
-    const textContent = result.content.find(
-      (item: any) => item.type === "text",
+      false,
     );
-
-    if (!textContent || !("text" in textContent)) {
-      throw new Error("Invalid search_products response");
-    }
-
-    return JSON.parse(textContent.text);
   }
 
-  async displayCart() {
-    const result = await this.client.callTool({
-      name: "display_cart",
-      arguments: {},
-    });
-
-    if (result.isError) {
-      throw new Error("display_cart failed");
-    }
-
-    const textContent = result.content.find(
-      (item: any) => item.type === "text",
-    );
-
-    if (!textContent || !("text" in textContent)) {
-      throw new Error("Invalid display_cart response");
-    }
-
-    return JSON.parse(textContent.text);
-  }
+  // ==========================================
+  // ADD TO CART
+  // ==========================================
 
   async addToCart(productId: number, quantity: number) {
-    const result = await this.client.callTool({
-      name: "add_to_cart",
-      arguments: {
-        productId,
-        quantity,
-      },
+    return this.executeTool("add_to_cart", {
+      productId,
+      quantity,
     });
-
-    if (result.isError) {
-      throw new Error("add_to_cart failed");
-    }
-
-    const textContent = result.content.find(
-      (item: any) => item.type === "text",
-    );
-
-    if (!textContent || !("text" in textContent)) {
-      throw new Error("Invalid add_to_cart response");
-    }
-
-    return JSON.parse(textContent.text);
   }
 
+  // ==========================================
+  // DISPLAY CART
+  // ==========================================
+
+  async displayCart() {
+    return this.executeTool("display_cart", {});
+  }
+
+  // ==========================================
+  // UPDATE CART QUANTITY
+  // ==========================================
+
+  async updateCartQuantity(cartItemId: number, quantity: number) {
+    return this.executeTool("update_cart_quantity", {
+      cartItemId,
+      quantity,
+    });
+  }
+
+  // ==========================================
+  // ADJUST CART QUANTITY
+  // ==========================================
+
+  async adjustCartQuantity(cartItemId: number, quantityChange: number) {
+    return this.executeTool("adjust_cart_quantity", {
+      cartItemId,
+      quantityChange,
+    });
+  }
+
+  // ==========================================
+  // REMOVE FROM CART
+  // ==========================================
+
+  async removeFromCart(cartItemId: number) {
+    return this.executeTool("remove_from_cart", {
+      cartItemId,
+    });
+  }
+
+  // ==========================================
+  // DISCONNECT
+  // ==========================================
+
   async disconnect() {
-    await this.transport.close();
+    await this.client.close();
   }
 }

@@ -12,7 +12,7 @@ export function createAddProductTool(groceryClient: GroceryMCPClient) {
     {
       name: "add_to_cart",
       description:
-        "Add a selected grocery product to the active household cart. Use the product ID returned by search_products and the quantity requested by the user.",
+        "Add a selected grocery product to the active group cart. Use the product ID returned by search_products and the quantity requested by the user.",
       schema: z.object({
         productId: z
           .number()

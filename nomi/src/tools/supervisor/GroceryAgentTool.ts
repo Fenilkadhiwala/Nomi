@@ -1,61 +1,141 @@
-import { GroceryAgent } from "@/src/agents/grocery/GroceryAgent";
 import { tool } from "@langchain/core/tools";
 import { z } from "zod";
 
-const groceryAgent = new GroceryAgent();
+import { GroceryAgent } from "@/src/agents/grocery/GroceryAgent";
 
-const pendingProductSchema = z.object({
-  id: z.number().int(),
-  brand: z.string().nullable().optional(),
-  name: z.string(),
-  pack_size: z.string().nullable().optional(),
-  price_cents: z.number(),
-});
+import type { AgentContext } from "@/src/types/agentContext";
 
-const pendingOptionsSchema = z.array(
-  z.object({
-    itemIndex: z.number(),
-    itemHint: z.string(),
-    quantity: z.number(),
-    products: z.array(pendingProductSchema),
-  }),
-);
+import type { PendingProductGroup } from "@/src/lib/graph/state";
 
-export const groceryAgentTool = tool(
-  async ({ message, pendingOptions }) => {
-    console.log("Supervisor → Grocery Agent", message);
+import type { ConversationContext } from "@/src/lib/memory/types";
 
-    await groceryAgent.connect();
+export function createGroceryAgentTool(
+  context: AgentContext,
 
-    try {
-      const result = await groceryAgent.run(message, pendingOptions);
+  pendingOptions: PendingProductGroup[],
 
-      console.log("results from tools", result);
+  conversationContext: ConversationContext,
 
-      return {
-        lastResponse: result.response,
-        pendingOptions: result.pendingOptions,
-      };
-    } finally {
-      await groceryAgent.disconnect();
-    }
-  },
-  {
-    name: "grocery_agent",
-    description: `
-Delegate grocery-related requests to the Grocery Agent.
-Use it for searching products, finding product options,
-adding grocery items, removing items, changing quantities,
-and viewing the cart.
+  originalUserMessage: string,
+) {
+  return tool(
+    async ({ message }) => {
+      const groceryAgent = new GroceryAgent(context);
 
-Do not use it for placing/cancelling orders or managing expenses.
-    `.trim(),
+      try {
+        await groceryAgent.connect();
 
-    schema: z.object({
-      message: z.string().min(1),
-      pendingOptions: pendingOptionsSchema
-        .default([])
-        .describe("Previously retrieved product options, if available"),
-    }),
-  },
-);
+        // ========================================
+        // PRESERVE ORIGINAL USER REQUEST
+        // ========================================
+
+        const isMixedMemoryRequest =
+          conversationContext.memoryResult?.requestType === "mixed";
+
+        const groceryRequest = isMixedMemoryRequest
+          ? message
+          : originalUserMessage;
+
+        if (process.env.NODE_ENV === "development") {
+          console.log("GROCERY DELEGATION:", {
+            requestSource: isMixedMemoryRequest
+              ? "delegated_mixed_request"
+              : "original_user_request",
+
+            delegationChanged: message.trim() !== originalUserMessage.trim(),
+          });
+        }
+
+        // ========================================
+        // EXECUTE GROCERY AGENT
+        // ========================================
+
+        const result = await groceryAgent.run(
+          groceryRequest,
+
+          pendingOptions,
+
+          conversationContext,
+        );
+
+        // ========================================
+        // PROPAGATE EXECUTION MODE
+        // ========================================
+
+        if (process.env.NODE_ENV === "development") {
+          console.log("GROCERY RESPONSE MODE:", {
+            responseMode: result.responseMode,
+          });
+        }
+
+        return JSON.stringify({
+          lastResponse: result.response,
+
+          pendingOptions: result.pendingOptions,
+
+          responseMode: result.responseMode,
+        });
+      } finally {
+        try {
+          await groceryAgent.disconnect();
+        } catch (error) {
+          console.error(
+            "Failed to disconnect Grocery Agent:",
+            error instanceof Error ? error.name : "Unknown error",
+          );
+        }
+      }
+    },
+
+    {
+      name: "grocery_agent",
+
+      description: `
+Delegate grocery-related requests to Nomi's
+Grocery Agent.
+
+Supported operations:
+
+- Search and browse grocery products.
+- Add grocery products to the cart.
+- Remove products from the cart.
+- Change existing cart quantities.
+- Display the current grocery cart.
+- Answer questions about the current cart.
+- Resolve previous product selections.
+
+DELEGATION RULES:
+
+- Preserve the user's original grocery request.
+- Preserve all requested products.
+- Preserve all requested quantities.
+- Preserve explicit brands and requirements.
+- Do not rewrite generic products using
+  conversation history or saved preferences.
+- Do not convert catalog inquiries into
+  cart inquiries.
+- Do not convert product inquiries into
+  cart additions.
+- Do not invent product selections.
+- Do not omit requested grocery operations.
+
+For mixed memory and grocery requests,
+delegate only the grocery-related portion.
+
+The Grocery Agent handles product searches,
+personalization and grocery execution.
+
+      `.trim(),
+
+      schema: z.object({
+        message: z
+          .string()
+          .trim()
+          .min(1)
+          .describe(
+            "The grocery-related request, preserving all original products, quantities and explicit requirements.",
+          ),
+      }),
+    },
+  );
+}

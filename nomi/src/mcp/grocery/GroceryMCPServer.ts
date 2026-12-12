@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 
 import { searchProducts } from "../../services/product.service";
+
 import {
   addToCart,
   adjustCartQuantity,
@@ -9,322 +10,290 @@ import {
   removeFromCart,
   updateCartQuantity,
 } from "@/src/services/cart.service";
+
+import { createAgentContext } from "@/src/types/agentContext";
+
 export const groceryMCPServer = new McpServer({
   name: "nomi-grocery",
   version: "1.0.0",
 });
 
-groceryMCPServer.registerTool(
-  "update_cart_quantity",
-  {
-    title: "Update Cart Quantity",
-    description:
-      "Set an existing grocery cart item's quantity to an exact number. Use this when the user asks to make an item a specific quantity, such as 'make eggs 3' or 'change milk quantity to 2'. This replaces the existing quantity.",
-    inputSchema: z.object({
-      cartItemId: z.number().int().positive(),
-      quantity: z.number().int().positive(),
-    }),
-    annotations: {
-      readOnlyHint: false,
-      idempotentHint: true,
-      openWorldHint: false,
-    },
-  },
-  async ({ cartItemId, quantity }) => {
-    try {
-      const householdId = 1;
+// ============================================
+// SHARED CONTEXT SCHEMA
+// ============================================
 
-      const result = await updateCartQuantity(
-        householdId,
-        cartItemId,
-        quantity,
-      );
+const contextSchema = {
+  groupId: z.number().int().positive(),
+  userId: z.number().int().positive(),
+};
 
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify(result),
-          },
-        ],
-      };
-    } catch (error) {
-      console.error("update_cart_quantity failed:", error);
+// ============================================
+// RESPONSE HELPERS
+// ============================================
 
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify({
-              error: "Failed to update cart item quantity",
-            }),
-          },
-        ],
-        isError: true,
-      };
-    }
-  },
-);
+function successResponse(result: unknown) {
+  return {
+    content: [
+      {
+        type: "text" as const,
+        text: JSON.stringify(result),
+      },
+    ],
+  };
+}
 
-groceryMCPServer.registerTool(
-  "adjust_cart_quantity",
-  {
-    title: "Adjust Cart Quantity",
-    description:
-      "Increase or decrease the quantity of an existing grocery cart item by a specified amount. A positive quantityChange increases the quantity, while a negative quantityChange decreases it. For example, 'add 2 more eggs' means +2 and 'reduce butter by 1' means -1.",
-    inputSchema: z.object({
-      cartItemId: z.number().int().positive(),
-      quantityChange: z
-        .number()
-        .int()
-        .refine((value) => value !== 0, "Quantity change cannot be zero"),
-    }),
-    annotations: {
-      readOnlyHint: false,
-      idempotentHint: false,
-      openWorldHint: false,
-    },
-  },
-  async ({ cartItemId, quantityChange }) => {
-    try {
-      // Replace this with trusted application context.
-      const householdId = 1;
+function errorResponse(toolName: string, error: unknown) {
+  // MCP stdio servers must log to stderr,
+  // not stdout.
+  console.error(`${toolName} failed:`, error);
 
-      const result = await adjustCartQuantity(
-        householdId,
-        cartItemId,
-        quantityChange,
-      );
+  return {
+    content: [
+      {
+        type: "text" as const,
+        text: JSON.stringify({
+          success: false,
+          error:
+            error instanceof Error
+              ? error.message
+              : "An unexpected error occurred",
+        }),
+      },
+    ],
+    isError: true,
+  };
+}
 
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify(result),
-          },
-        ],
-      };
-    } catch (error) {
-      console.error("adjust_cart_quantity failed:", error);
-
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify({
-              error: "Failed to adjust cart item quantity",
-            }),
-          },
-        ],
-        isError: true,
-      };
-    }
-  },
-);
-
-groceryMCPServer.registerTool(
-  "remove_from_cart",
-  {
-    title: "Remove Cart Item",
-    description:
-      "Remove an entire product entry from the active household grocery cart. Use this when the user explicitly asks to remove a product completely.",
-    inputSchema: z.object({
-      cartItemId: z.number().int().positive(),
-    }),
-    annotations: {
-      readOnlyHint: false,
-      idempotentHint: true,
-      openWorldHint: false,
-    },
-  },
-  async ({ cartItemId }) => {
-    try {
-      // Replace this with trusted application context.
-      const householdId = 1;
-
-      const result = await removeFromCart(householdId, cartItemId);
-
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify(result),
-          },
-        ],
-      };
-    } catch (error) {
-      console.error("remove_from_cart failed:", error);
-
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify({
-              error: "Failed to remove item from cart",
-            }),
-          },
-        ],
-        isError: true,
-      };
-    }
-  },
-);
-
-groceryMCPServer.registerTool(
-  "display_cart",
-  {
-    title: "View Grocery Cart",
-    description:
-      "Retrieve all items in the active household grocery cart, including product details, quantities, prices, and the cart subtotal. Use this when the user asks to view, show, or list their grocery cart.",
-    inputSchema: z.object({}),
-    annotations: {
-      readOnlyHint: true,
-      idempotentHint: true,
-      openWorldHint: false,
-    },
-  },
-  async () => {
-    try {
-      // Replace this with trusted application context.
-      const householdId = 1;
-
-      const cart = await displayCart(householdId);
-
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify(cart),
-          },
-        ],
-      };
-    } catch (error) {
-      console.error("get_cart failed:", error);
-
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify({
-              error: "Failed to retrieve the grocery cart",
-            }),
-          },
-        ],
-        isError: true,
-      };
-    }
-  },
-);
-
-groceryMCPServer.registerTool(
-  "add_to_cart",
-  {
-    title: "Add Item to Cart",
-    description:
-      "Add a selected product to the fv  active household grocery cart. Requires the product ID and quantity.",
-    inputSchema: z.object({
-      productId: z.number().int().positive(),
-      quantity: z.number().int().positive(),
-    }),
-    annotations: {
-      readOnlyHint: false,
-      idempotentHint: false,
-      openWorldHint: false,
-    },
-  },
-  async ({ productId, quantity }) => {
-    try {
-      // TODO: Obtain householdId and userId from trusted application context.
-      // Do not hardcode these values in production.
-
-      const householdId: any = /* trusted household context */ 1;
-      const userId = /* authenticated user context */ 1;
-
-      if (householdId === undefined || userId === undefined) {
-        throw new Error("Household and user context are required");
-      }
-
-      const cartItem = await addToCart(
-        householdId,
-        productId,
-        quantity,
-        userId,
-      );
-
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify({
-              success: true,
-              message: "Item added to cart successfully",
-              cartItem,
-            }),
-          },
-        ],
-      };
-    } catch (error) {
-      console.error("add_to_cart failed:", error);
-
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify({
-              error:
-                error instanceof Error
-                  ? error.message
-                  : "Failed to add item to cart",
-            }),
-          },
-        ],
-        isError: true,
-      };
-    }
-  },
-);
+// ============================================
+// SEARCH PRODUCTS
+// ============================================
 
 groceryMCPServer.registerTool(
   "search_products",
   {
     title: "Search Products",
-    description:
-      "Search the Nomi grocery catalog for products matching a grocery item.",
+
+    description: "Search the Nomi grocery catalog for matching products.",
+
     inputSchema: z.object({
-      itemHint: z.string().min(1).describe("The grocery item to search for"),
+      itemHint: z.string().min(1),
     }),
+
     annotations: {
       readOnlyHint: true,
       idempotentHint: true,
       openWorldHint: false,
     },
   },
+
   async ({ itemHint }) => {
     try {
       const products = await searchProducts(itemHint);
 
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify(products),
-          },
-        ],
-      };
+      return successResponse(products);
     } catch (error) {
-      console.error("search_products failed:", error);
+      return errorResponse("search_products", error);
+    }
+  },
+);
 
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify({
-              error: "Failed to search products",
-            }),
-          },
-        ],
-        isError: true,
-      };
+// ============================================
+// ADD TO CART
+// ============================================
+
+groceryMCPServer.registerTool(
+  "add_to_cart",
+  {
+    title: "Add Item to Cart",
+
+    description: "Add a selected product to the active group grocery cart.",
+
+    inputSchema: z.object({
+      ...contextSchema,
+
+      productId: z.number().int().positive(),
+      quantity: z.number().int().positive(),
+    }),
+
+    annotations: {
+      readOnlyHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+  },
+
+  async ({ groupId, userId, productId, quantity }) => {
+    try {
+      const context = createAgentContext(groupId, userId);
+
+      const cartItem = await addToCart(context, productId, quantity);
+
+      return successResponse({
+        success: true,
+        message: "Item added to cart successfully",
+        cartItem,
+      });
+    } catch (error) {
+      return errorResponse("add_to_cart", error);
+    }
+  },
+);
+
+// ============================================
+// DISPLAY CART
+// ============================================
+
+groceryMCPServer.registerTool(
+  "display_cart",
+  {
+    title: "View Grocery Cart",
+
+    description:
+      "Retrieve the active group grocery cart, including items, quantities, prices and subtotal.",
+
+    inputSchema: z.object({
+      ...contextSchema,
+    }),
+
+    annotations: {
+      readOnlyHint: true,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+
+  async ({ groupId, userId }) => {
+    try {
+      const context = createAgentContext(groupId, userId);
+
+      const cart = await displayCart(context);
+
+      return successResponse(cart);
+    } catch (error) {
+      return errorResponse("display_cart", error);
+    }
+  },
+);
+
+// ============================================
+// UPDATE CART QUANTITY
+// ============================================
+
+groceryMCPServer.registerTool(
+  "update_cart_quantity",
+  {
+    title: "Update Cart Quantity",
+
+    description:
+      "Set an existing group cart item's quantity to an exact number.",
+
+    inputSchema: z.object({
+      ...contextSchema,
+
+      cartItemId: z.number().int().positive(),
+      quantity: z.number().int().positive(),
+    }),
+
+    annotations: {
+      readOnlyHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+
+  async ({ groupId, userId, cartItemId, quantity }) => {
+    try {
+      const context = createAgentContext(groupId, userId);
+
+      const result = await updateCartQuantity(context, cartItemId, quantity);
+
+      return successResponse(result);
+    } catch (error) {
+      return errorResponse("update_cart_quantity", error);
+    }
+  },
+);
+
+// ============================================
+// ADJUST CART QUANTITY
+// ============================================
+
+groceryMCPServer.registerTool(
+  "adjust_cart_quantity",
+  {
+    title: "Adjust Cart Quantity",
+
+    description: "Increase or decrease an existing group cart item's quantity.",
+
+    inputSchema: z.object({
+      ...contextSchema,
+
+      cartItemId: z.number().int().positive(),
+
+      quantityChange: z
+        .number()
+        .int()
+        .refine((value) => value !== 0, "Quantity change cannot be zero"),
+    }),
+
+    annotations: {
+      readOnlyHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+  },
+
+  async ({ groupId, userId, cartItemId, quantityChange }) => {
+    try {
+      const context = createAgentContext(groupId, userId);
+
+      const result = await adjustCartQuantity(
+        context,
+        cartItemId,
+        quantityChange,
+      );
+
+      return successResponse(result);
+    } catch (error) {
+      return errorResponse("adjust_cart_quantity", error);
+    }
+  },
+);
+
+// ============================================
+// REMOVE FROM CART
+// ============================================
+
+groceryMCPServer.registerTool(
+  "remove_from_cart",
+  {
+    title: "Remove Cart Item",
+
+    description:
+      "Remove an entire cart entry from the active group grocery cart.",
+
+    inputSchema: z.object({
+      ...contextSchema,
+
+      cartItemId: z.number().int().positive(),
+    }),
+
+    annotations: {
+      readOnlyHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+
+  async ({ groupId, userId, cartItemId }) => {
+    try {
+      const context = createAgentContext(groupId, userId);
+
+      const result = await removeFromCart(context, cartItemId);
+
+      return successResponse(result);
+    } catch (error) {
+      return errorResponse("remove_from_cart", error);
     }
   },
 );

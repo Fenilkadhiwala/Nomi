@@ -1,8 +1,23 @@
-import { AIMessage } from "@langchain/core/messages";
-
 import { getCompiledGraph } from "../lib/graph/graph";
+
 import { pool } from "../lib/db/pool";
+
 import { pusherServer } from "../lib/pusher/server";
+
+import { responseStreamContext } from "../lib/langchain/responseStreamContext";
+
+import {
+  createAssistantStream,
+  type AssistantStreamEvent,
+} from "../lib/pusher/assistantStream";
+
+import { formatAIResponse } from "../lib/langchain/formatResponse";
+
+import { createAgentContext } from "../types/agentContext";
+
+import { buildConversationContext } from "../lib/memory/contextBuilder";
+
+import { conversationContextStorage } from "../lib/memory/conversationContext";
 
 interface MessageRow {
   id: number;
@@ -13,6 +28,18 @@ interface MessageRow {
   metadata: Record<string, unknown> | null;
   created_at: Date;
 }
+
+export type ChatServiceEvent =
+  | AssistantStreamEvent
+  | {
+      type: "message";
+      message: MessageRow;
+    }
+  | {
+      type: "silent";
+    };
+
+type ChatServiceListener = (event: ChatServiceEvent) => void;
 
 function getGroupId(threadId: string): number {
   const match = /^group_([1-9]\d*)$/.exec(threadId);
@@ -41,9 +68,6 @@ async function publishMessage(
       message,
     );
   } catch (error) {
-    // The message is already persisted.
-    // A Pusher failure should not prevent the
-    // chat workflow from continuing.
     console.error("Failed to publish chat message:", error);
   }
 }
@@ -55,11 +79,16 @@ async function verifyGroupMembership(
   const membership = await pool.query(
     `
       SELECT 1
+
       FROM public.household_groups g
+
       INNER JOIN public.household_group_members gm
         ON gm.group_id = g.id
+
       WHERE g.id = $1
-        AND gm.user_id = $2
+
+      AND gm.user_id = $2
+
       LIMIT 1
     `,
     [groupId, senderId],
@@ -74,6 +103,7 @@ export async function getChatResponse(
   message: string,
   senderId: string,
   threadId: string,
+  onEvent?: ChatServiceListener,
 ) {
   const text = message.trim();
 
@@ -81,97 +111,27 @@ export async function getChatResponse(
     throw new Error("Message cannot be empty.");
   }
 
-  // 1. Validate thread ID.
   const groupId = getGroupId(threadId);
 
-  // 2. Verify direct group membership.
-  //
-  // No household membership is required.
+  const agentContext = createAgentContext(groupId, Number(senderId));
+
   await verifyGroupMembership(groupId, senderId);
 
-  // 3. Save user message.
+  // =========================================
+  // 1. SAVE HUMAN MESSAGE
+  // =========================================
+
   const userInsert = await pool.query<MessageRow>(
     `
-      INSERT INTO public.messages (
-        thread_id,
-        sender_id,
-        role,
-        content
-      )
-      VALUES ($1, $2, 'user', $3)
-      RETURNING
-        id,
-        thread_id,
-        sender_id,
-        role,
-        content,
-        metadata,
-        created_at
-    `,
-    [threadId, senderId, text],
-  );
-
-  const userMessage = userInsert.rows[0];
-
-  if (!userMessage) {
-    throw new Error("Failed to save user message.");
-  }
-
-  // 4. Broadcast user message.
-  await publishMessage(threadId, userMessage);
-
-  // 5. Execute group-specific LangGraph thread.
-  const graph = await getCompiledGraph();
-
-  const config = {
-    configurable: {
-      thread_id: threadId,
-    },
-  };
-
-  const result = await graph.invoke(
-    {
-      message: text,
-      senderId,
-    },
-    config,
-  );
-
-  // 6. Normalize assistant response.
-  const response =
-    typeof result.lastResponse === "string" ? result.lastResponse.trim() : "";
-
-  // 7. Only save and broadcast an assistant
-  // response when the graph produced one.
-  //
-  // This preserves household-directed messages
-  // that should not trigger a Nomi reply.
-  if (response) {
-    // Check membership again before publishing
-    // the AI response. The user may have left
-    // or been removed during graph execution.
-    await verifyGroupMembership(groupId, senderId);
-
-    // Preserve your existing LangGraph history.
-    await graph.updateState(config, {
-      conversationHistory: [new AIMessage(response)],
-    });
-
-    // 8. Save assistant response.
-    const aiInsert = await pool.query<MessageRow>(
-      `
         INSERT INTO public.messages (
           thread_id,
           sender_id,
           role,
           content
         )
-        VALUES (
-          $1,
-          'assistant',
-          'assistant',
-          $2
-        )
+
+        VALUES ($1, $2, 'user', $3)
+
         RETURNING
           id,
           thread_id,
@@ -181,7 +141,165 @@ export async function getChatResponse(
           metadata,
           created_at
       `,
-      [threadId, response],
+    [threadId, senderId, text],
+  );
+
+  const userMessage = userInsert.rows[0];
+
+  if (!userMessage) {
+    throw new Error("Failed to save user message.");
+  }
+
+  onEvent?.({
+    type: "message",
+    message: userMessage,
+  });
+
+  await publishMessage(threadId, userMessage);
+
+  // =========================================
+  // 2. CREATE ASSISTANT STREAM
+  // =========================================
+
+  const assistantStream = createAssistantStream(
+    threadId,
+    userMessage.id,
+    onEvent,
+  );
+
+  try {
+    // =========================================
+    // 3. BUILD CONVERSATION CONTEXT
+    // =========================================
+
+    const conversationContext = await buildConversationContext({
+      agentContext,
+
+      threadId,
+
+      currentMessageId: userMessage.id,
+    });
+
+    console.log("Nomi context initialized:", {
+      userId: conversationContext.currentUser.id,
+
+      groupId: conversationContext.group.id,
+
+      memberCount: conversationContext.group.members.length,
+
+      historyCount: conversationContext.conversationHistory.length,
+    });
+
+    // =========================================
+    // 4. INITIALIZE GRAPH
+    // =========================================
+
+    const graph = await getCompiledGraph();
+
+    const config = {
+      configurable: {
+        thread_id: threadId,
+      },
+    };
+
+    // =========================================
+    // 5. EXECUTE GRAPH WITH BOTH CONTEXTS
+    // =========================================
+
+    const result = await conversationContextStorage.run(
+      conversationContext,
+
+      async () => {
+        return responseStreamContext.run(
+          {
+            onChunk: assistantStream.onChunk,
+          },
+
+          async () => {
+            return graph.invoke(
+              {
+                message: text,
+
+                senderId,
+
+                groupId,
+
+                lastResponse: "",
+              },
+
+              config,
+            );
+          },
+        );
+      },
+    );
+
+    const response = formatAIResponse(result.lastResponse);
+
+    // =========================================
+    // 6. HOUSEHOLD-ONLY MESSAGE
+    // =========================================
+
+    if (!response) {
+      await assistantStream.error();
+
+      onEvent?.({
+        type: "silent",
+      });
+
+      return {
+        response: "",
+
+        status: result.status,
+
+        itemCount: Array.isArray(result.items) ? result.items.length : 0,
+      };
+    }
+
+    // =========================================
+    // 7. SAVE FINAL ASSISTANT RESPONSE
+    // =========================================
+
+    await verifyGroupMembership(groupId, senderId);
+
+    const aiInsert = await pool.query<MessageRow>(
+      `
+          INSERT INTO public.messages (
+            thread_id,
+            sender_id,
+            role,
+            content,
+            metadata
+          )
+
+          VALUES (
+            $1,
+            'assistant',
+            'assistant',
+            $2,
+            $3::jsonb
+          )
+
+          RETURNING
+            id,
+            thread_id,
+            sender_id,
+            role,
+            content,
+            metadata,
+            created_at
+        `,
+      [
+        threadId,
+
+        response,
+
+        JSON.stringify({
+          stream_id: assistantStream.streamId,
+
+          reply_to_message_id: userMessage.id,
+        }),
+      ],
     );
 
     const aiMessage = aiInsert.rows[0];
@@ -190,13 +308,30 @@ export async function getChatResponse(
       throw new Error("Failed to save AI response.");
     }
 
-    // 9. Broadcast assistant response.
-    await publishMessage(threadId, aiMessage);
-  }
+    // =========================================
+    // 8. COMPLETE STREAM
+    // =========================================
 
-  return {
-    response,
-    status: result.status,
-    itemCount: Array.isArray(result.items) ? result.items.length : 0,
-  };
+    await assistantStream.end(aiMessage.id);
+
+    onEvent?.({
+      type: "message",
+
+      message: aiMessage,
+    });
+
+    await publishMessage(threadId, aiMessage);
+
+    return {
+      response,
+
+      status: result.status,
+
+      itemCount: Array.isArray(result.items) ? result.items.length : 0,
+    };
+  } catch (error) {
+    await assistantStream.error();
+
+    throw error;
+  }
 }

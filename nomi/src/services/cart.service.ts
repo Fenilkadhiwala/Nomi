@@ -1,25 +1,140 @@
+import { pool } from "../lib/db/pool";
+
+import type { AgentContext } from "../types/agentContext";
+
 import {
   addToCart as addToCartRepository,
   adjustCartItemQuantity,
   displayCartRepository,
-  getActiveCartByHousehold,
+  getActiveCartByGroup,
+  getOrCreateActiveCartByGroup,
   removeCartItem,
   updateCartItemQuantity,
 } from "../repositories/cart.repository";
 
-export async function updateCartQuantity(
-  householdId: number,
-  cartItemId: number,
+// ============================================
+// VERIFY GROUP ACCESS
+// ============================================
+
+async function verifyGroupAccess(context: AgentContext): Promise<void> {
+  const { groupId, userId } = context;
+
+  if (!Number.isSafeInteger(groupId) || groupId <= 0) {
+    throw new Error("Invalid group ID");
+  }
+
+  if (!Number.isSafeInteger(userId) || userId <= 0) {
+    throw new Error("Invalid user ID");
+  }
+
+  const result = await pool.query(
+    `
+      SELECT 1
+      FROM public.household_group_members
+      WHERE group_id = $1
+        AND user_id = $2
+      LIMIT 1
+    `,
+    [groupId, userId],
+  );
+
+  if (result.rowCount === 0) {
+    throw new Error("You are not authorized to access this group cart");
+  }
+}
+
+// ============================================
+// ADD TO CART
+// ============================================
+
+export async function addToCart(
+  context: AgentContext,
+  productId: number,
   quantity: number,
 ) {
-  if (!Number.isInteger(quantity) || quantity <= 0) {
+  await verifyGroupAccess(context);
+
+  if (!Number.isSafeInteger(productId) || productId <= 0) {
+    throw new Error("Invalid product ID");
+  }
+
+  if (!Number.isSafeInteger(quantity) || quantity <= 0) {
     throw new Error("Quantity must be a positive integer");
   }
 
-  const cart = await getActiveCartByHousehold(householdId);
+  const cart = await getOrCreateActiveCartByGroup(context.groupId);
+
+  const cartItem = await addToCartRepository(
+    cart.id,
+    productId,
+    quantity,
+    context.userId,
+  );
+
+  return cartItem;
+}
+
+// ============================================
+// DISPLAY CART
+// ============================================
+
+export async function displayCart(context: AgentContext) {
+  await verifyGroupAccess(context);
+
+  const cart = await getActiveCartByGroup(context.groupId);
 
   if (!cart) {
-    throw new Error("No active cart found for this household");
+    return {
+      success: true,
+      cartId: null,
+      groupId: context.groupId,
+      items: [],
+      itemCount: 0,
+      subtotalCents: 0,
+    };
+  }
+
+  const items = await displayCartRepository(cart.id);
+
+  const subtotalCents = items.reduce(
+    (total, item) => total + Number(item.price_cents) * Number(item.quantity),
+    0,
+  );
+
+  const itemCount = items.reduce(
+    (total, item) => total + Number(item.quantity),
+    0,
+  );
+
+  return {
+    success: true,
+    cartId: cart.id,
+    groupId: context.groupId,
+    items,
+    itemCount,
+    subtotalCents,
+  };
+}
+
+// ============================================
+// UPDATE EXACT QUANTITY
+// ============================================
+
+export async function updateCartQuantity(
+  context: AgentContext,
+  cartItemId: number,
+  quantity: number,
+) {
+  await verifyGroupAccess(context);
+
+  if (!Number.isSafeInteger(quantity) || quantity <= 0) {
+    throw new Error("Quantity must be a positive integer");
+  }
+
+  const cart = await getActiveCartByGroup(context.groupId);
+
+  if (!cart) {
+    throw new Error("The group cart is empty");
   }
 
   const updatedItem = await updateCartItemQuantity(
@@ -29,25 +144,35 @@ export async function updateCartQuantity(
   );
 
   if (!updatedItem) {
-    throw new Error("Cart item not found in this household");
+    throw new Error("Cart item not found in this group");
   }
 
-  return updatedItem;
+  return {
+    success: true,
+    message: "Cart quantity updated successfully",
+    cartItem: updatedItem,
+  };
 }
 
+// ============================================
+// ADJUST QUANTITY
+// ============================================
+
 export async function adjustCartQuantity(
-  householdId: number,
+  context: AgentContext,
   cartItemId: number,
   quantityChange: number,
 ) {
-  if (!Number.isInteger(quantityChange) || quantityChange === 0) {
+  await verifyGroupAccess(context);
+
+  if (!Number.isSafeInteger(quantityChange) || quantityChange === 0) {
     throw new Error("Quantity change must be a non-zero integer");
   }
 
-  const cart = await getActiveCartByHousehold(householdId);
+  const cart = await getActiveCartByGroup(context.groupId);
 
   if (!cart) {
-    throw new Error("No active cart found for this household");
+    throw new Error("The group cart is empty");
   }
 
   const updatedItem = await adjustCartItemQuantity(
@@ -62,19 +187,33 @@ export async function adjustCartQuantity(
     );
   }
 
-  return updatedItem;
+  return {
+    success: true,
+    message: "Cart quantity adjusted successfully",
+    cartItem: updatedItem,
+  };
 }
-export async function removeFromCart(householdId: number, cartItemId: number) {
-  const cart = await getActiveCartByHousehold(householdId);
+
+// ============================================
+// REMOVE FROM CART
+// ============================================
+
+export async function removeFromCart(
+  context: AgentContext,
+  cartItemId: number,
+) {
+  await verifyGroupAccess(context);
+
+  const cart = await getActiveCartByGroup(context.groupId);
 
   if (!cart) {
-    throw new Error("No active cart found for this household");
+    throw new Error("The group cart is empty");
   }
 
   const deletedItem = await removeCartItem(cart.id, cartItemId);
 
   if (!deletedItem) {
-    throw new Error("Cart item not found in this household");
+    throw new Error("Cart item not found in this group");
   }
 
   return {
@@ -82,47 +221,4 @@ export async function removeFromCart(householdId: number, cartItemId: number) {
     message: "Item removed from cart successfully",
     deletedItem,
   };
-}
-
-export async function addToCart(
-  householdId: number,
-  productId: number,
-  quantity: number,
-  addedBy: number,
-) {
-  if (!Number.isInteger(quantity) || quantity <= 0) {
-    throw new Error("Quantity must be a positive integer");
-  }
-
-  const cart = await getActiveCartByHousehold(householdId);
-
-  if (!cart) {
-    throw new Error("No active cart found for this household");
-  }
-
-  const cartItem = await addToCartRepository(
-    cart.id,
-    productId,
-    quantity,
-    addedBy,
-  );
-
-  return cartItem;
-}
-
-export async function displayCart(householdId: number) {
-  if (!householdId) {
-    throw new Error("Invalid Household ID");
-  }
-
-  const cart = await getActiveCartByHousehold(householdId);
-  console.log("cart", cart);
-
-  if (!cart) {
-    throw new Error("No active cart found for this household");
-  }
-
-  const cartItem = await displayCartRepository(cart.id);
-
-  return cartItem;
 }

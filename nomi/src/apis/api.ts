@@ -13,7 +13,7 @@ import {
   LoginPayload,
   RegisterPayload,
 } from "../types/types";
-
+import type { ChatStreamEvent, ChatStreamResult } from "../types/chatStream";
 import axios from "axios";
 
 const api = axios.create({
@@ -41,30 +41,97 @@ export async function inviteGroupMember(
   return data;
 }
 
-export const getAIResponseStream = async (
+export async function getAIResponseStream(
   message: string,
   threadId: string,
-) => {
+  onEvent?: (event: ChatStreamEvent) => void,
+): Promise<ChatStreamResult> {
   const response = await fetch("/api/get-ai-response", {
     method: "POST",
+
     headers: {
       "Content-Type": "application/json",
+      Accept: "application/x-ndjson",
     },
+
     credentials: "include",
+
     body: JSON.stringify({
       message,
       threadId,
     }),
   });
 
-  const data = await response.json();
-
   if (!response.ok) {
-    throw new Error(data.error || "Unable to get AI response.");
+    const data = await response.json().catch(() => null);
+
+    throw new Error(data?.error ?? "Unable to get AI response.");
   }
 
-  return data;
-};
+  if (!response.body) {
+    throw new Error("Response streaming is unavailable.");
+  }
+
+  const reader = response.body.getReader();
+
+  const decoder = new TextDecoder();
+
+  let buffer = "";
+
+  let finalResult: ChatStreamResult | null = null;
+
+  function processLine(line: string) {
+    if (!line.trim()) return;
+
+    const event = JSON.parse(line) as ChatStreamEvent;
+
+    if (event.type === "request_error") {
+      throw new Error(event.message);
+    }
+
+    if (event.type === "done") {
+      finalResult = event.result;
+    }
+
+    onEvent?.(event);
+  }
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+
+      if (done) break;
+
+      buffer += decoder.decode(value, {
+        stream: true,
+      });
+
+      const lines = buffer.split("\n");
+
+      buffer = lines.pop() ?? "";
+
+      for (const line of lines) {
+        processLine(line);
+      }
+    }
+
+    buffer += decoder.decode();
+
+    if (buffer.trim()) {
+      processLine(buffer);
+    }
+
+    if (!finalResult) {
+      throw new Error("The response stream ended unexpectedly.");
+    }
+
+    return finalResult;
+  } finally {
+    await reader.cancel().catch(() => undefined);
+
+    reader.releaseLock();
+  }
+}
 
 export const getMessages = async (threadId: string): Promise<ChatMessage[]> => {
   const { data } = await api.get<{
@@ -74,11 +141,11 @@ export const getMessages = async (threadId: string): Promise<ChatMessage[]> => {
   });
 
   return data.messages.map((message) => ({
+    ...message,
     id: String(message.id),
-    role: message.role,
-    content: message.content,
-    sender_id: message.sender_id,
-    created_at: message.created_at,
+    thread_id: message.thread_id ?? threadId,
+    sender_id: String(message.sender_id),
+    metadata: message.metadata ?? null,
   }));
 };
 

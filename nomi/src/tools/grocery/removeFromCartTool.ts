@@ -12,7 +12,7 @@ export function createRemoveFromCartTool(groceryClient: GroceryMCPClient) {
     {
       name: "remove_from_cart",
       description:
-        "Remove an entire product entry from the active household cart. Use when the user explicitly asks to remove or delete a product completely. Do not use this to decrease quantity by one.",
+        "Remove an entire product entry from the active group cart. Use when the user explicitly asks to remove or delete a product completely. Do not use this to decrease quantity by one.",
       schema: z.object({
         cartItemId: z
           .number()

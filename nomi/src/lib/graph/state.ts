@@ -22,9 +22,24 @@ export type PendingProduct = {
 
 export type PendingProductGroup = {
   itemIndex: number;
+
   itemHint: string;
+
   quantity: number;
+
   products: PendingProduct[];
+
+  requestedByUserId?: number;
+
+  groupId?: number;
+
+  sourceMessageId?: number;
+
+  purpose?: "purchase" | "browse";
+
+  createdAt?: string;
+
+  expiresAt?: string;
 };
 
 export type QueuedItem = {
@@ -35,6 +50,7 @@ export type QueuedItem = {
 export const GraphState = Annotation.Root({
   message: Annotation<string>(),
   senderId: Annotation<string>(),
+  groupId: Annotation<number>(),
 
   intent: Annotation<string>(),
   url: Annotation<string | null>(),
