@@ -3,13 +3,17 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev --webpack",
+    "dev:turbo": "next dev --turbopack",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
     "grocery:mcp": "tsx src/mcp/grocery/index.ts",
     "grocery:mcp:test": "tsx src/mcp/grocery/test-client.ts",
-    "grocery:agent:test": "tsx src/agents/grocery/test-agent.ts"
+    "grocery:agent:test": "tsx src/mcp/grocery/test-agent.ts",
+    "products:indian": "node scripts/import-indian-groceries.mjs",
+    "shopping:migrate": "node scripts/migrate-shopping.mjs",
+    "shopping:test": "node --import tsx --test scripts/shopping.test.ts scripts/nomi-replies.test.ts"
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-agent-runtime": "^3.1092.0",

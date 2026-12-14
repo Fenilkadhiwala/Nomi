@@ -111,6 +111,15 @@ export async function getChatResponse(
     throw new Error("Message cannot be empty.");
   }
 
+  if (
+    /(?:\d[ -]?){13,19}/.test(text.replace(/https?:\/\/\S+/gi, "")) ||
+    /^(?:@?nomi[ ,]+)?(?:please )?(?:change|update|set) (?:my |the )?(?:delivery address|payment method|card|address) (?:to|as) /i.test(
+      text,
+    )
+  )
+    throw Error(
+      "Keep payment and delivery details out of group chat. Use private checkout.",
+    );
   const groupId = getGroupId(threadId);
 
   const agentContext = createAgentContext(groupId, Number(senderId));
@@ -198,7 +207,7 @@ export async function getChatResponse(
 
     const config = {
       configurable: {
-        thread_id: threadId,
+        thread_id: `${threadId}:member:${senderId}`,
       },
     };
 
@@ -225,6 +234,8 @@ export async function getChatResponse(
                 groupId,
 
                 lastResponse: "",
+                cartSnapshot:null,
+                shareCard:null,
               },
 
               config,
@@ -298,6 +309,16 @@ export async function getChatResponse(
           stream_id: assistantStream.streamId,
 
           reply_to_message_id: userMessage.id,
+          shareCard:result.shareCard ?? undefined,
+          cartSnapshot:result.cartSnapshot ?? undefined,
+          suggestions: result.pendingOptions
+            ?.filter(
+              (g) =>
+                g.sourceMessageId === userMessage.id &&
+                g.requestedByUserId === agentContext.userId &&
+                g.groupId === groupId,
+            )
+            .slice(0, 30),
         }),
       ],
     );
@@ -312,7 +333,7 @@ export async function getChatResponse(
     // 8. COMPLETE STREAM
     // =========================================
 
-    await assistantStream.end(aiMessage.id);
+    const published = assistantStream.end(aiMessage.id);
 
     onEvent?.({
       type: "message",
@@ -320,6 +341,7 @@ export async function getChatResponse(
       message: aiMessage,
     });
 
+    await published;
     await publishMessage(threadId, aiMessage);
 
     return {

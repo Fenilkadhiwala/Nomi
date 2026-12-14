@@ -147,10 +147,10 @@
 }
 
 .actions {
+  position: absolute;
+  top: 4px;
+  right: 6px;
   display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 12px;
 }
 
 .actionButton {
@@ -161,14 +161,14 @@
   height: 32px;
   border: 0;
   border-radius: 7px;
-  color: #778179;
+  color: #476f60;
   background: transparent;
   cursor: pointer;
   transition: background 150ms ease;
 }
 
 .actionButton:hover {
-  background: #e7ece7;
+  background: #cde6da;
   color: #21483a;
 }
 

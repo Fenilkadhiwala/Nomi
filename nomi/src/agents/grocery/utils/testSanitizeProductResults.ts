@@ -48,6 +48,7 @@ test("Valid product is preserved", () => {
   assert.equal(result.validCount, 1);
 
   assert.deepEqual(result.products[0], {
+    image_url: sampleProduct.image_url,
     id: 12,
     name: "Large Eggs",
     brand: "Eggland's Best",
@@ -78,12 +79,12 @@ test("Internal similarity score is removed", () => {
   assert.equal("score" in result.products[0], false);
 });
 
-test("Unnecessary category and image fields are removed", () => {
+test("Public image URL survives, internal category is removed", () => {
   const result = sanitizeProductResults([sampleProduct]);
 
   assert.equal("category" in result.products[0], false);
 
-  assert.equal("image_url" in result.products[0], false);
+  assert.equal(result.products[0].image_url, sampleProduct.image_url);
 });
 
 test("Unexpected future fields are removed", () => {

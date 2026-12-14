@@ -7,6 +7,7 @@ import type { PendingProduct } from "@/src/lib/graph/state";
 // ========================================
 
 const sanitizedProductSchema = z.object({
+  image_url: z.string().nullish(),
   id: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
 
   name: z.string().trim().min(1),
@@ -88,6 +89,7 @@ export function sanitizeProductResults(
 
     products.push({
       id: product.id,
+      ...(product.image_url ? { image_url: product.image_url } : {}),
 
       name: product.name,
 

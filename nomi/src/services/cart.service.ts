@@ -58,8 +58,8 @@ export async function addToCart(
     throw new Error("Invalid product ID");
   }
 
-  if (!Number.isSafeInteger(quantity) || quantity <= 0) {
-    throw new Error("Quantity must be a positive integer");
+  if (!Number.isSafeInteger(quantity) || quantity <= 0 || quantity > 999) {
+    throw new Error("Quantity must be between 1 and 999");
   }
 
   const cart = await getOrCreateActiveCartByGroup(context.groupId);
@@ -127,8 +127,8 @@ export async function updateCartQuantity(
 ) {
   await verifyGroupAccess(context);
 
-  if (!Number.isSafeInteger(quantity) || quantity <= 0) {
-    throw new Error("Quantity must be a positive integer");
+  if (!Number.isSafeInteger(quantity) || quantity <= 0 || quantity > 999) {
+    throw new Error("Quantity must be between 1 and 999");
   }
 
   const cart = await getActiveCartByGroup(context.groupId);
@@ -141,6 +141,7 @@ export async function updateCartQuantity(
     cart.id,
     cartItemId,
     quantity,
+    context.userId,
   );
 
   if (!updatedItem) {
@@ -179,6 +180,7 @@ export async function adjustCartQuantity(
     cart.id,
     cartItemId,
     quantityChange,
+    context.userId,
   );
 
   if (!updatedItem) {
@@ -210,7 +212,7 @@ export async function removeFromCart(
     throw new Error("The group cart is empty");
   }
 
-  const deletedItem = await removeCartItem(cart.id, cartItemId);
+  const deletedItem = await removeCartItem(cart.id, cartItemId, context.userId);
 
   if (!deletedItem) {
     throw new Error("Cart item not found in this group");

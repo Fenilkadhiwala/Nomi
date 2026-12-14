@@ -1,10 +1,12 @@
+import { streamOutcome, turnOutcome } from "@/src/lib/langchain/nomiReply";
+import { cookingQuestion } from "@/src/services/shopping-intent";
 import { llm } from "@/src/lib/langchain/chat";
 
 import { createGroceryAgentTool } from "@/src/tools/supervisor/GroceryAgentTool";
 
-import { orderAgentTool } from "@/src/tools/supervisor/OrderAgentTool";
+import { createOrderAgentTool } from "@/src/tools/supervisor/OrderAgentTool";
 
-import { expenseAgentTool } from "@/src/tools/supervisor/ExpenseAgentTool";
+import { createExpenseAgentTool } from "@/src/tools/supervisor/ExpenseAgentTool";
 
 import {
   supervisorAgentFinalResponsePrompt,
@@ -51,6 +53,33 @@ export class SupervisorAgent {
     onChunk?: OnResponseChunk,
   ): Promise<SupervisorResult> {
     // ========================================
+    // Cooking questions need neither catalog operations nor a second writer.
+    if (
+      cookingQuestion(userMessage) &&
+      !conversationContext.memoryResult?.operations.length
+    ) {
+      const response = await streamFinalResponse(
+        [
+          {
+            role: "system",
+            content: [
+              supervisorAgentFinalResponsePrompt,
+              conversationContextInstructions,
+              "Answer the current cooking question directly in the user's language. Treat history as context only. No tools ran. Do not claim to have changed the cart or checked inventory.",
+            ].join("\n"),
+          },
+          {
+            role: "user",
+            content: formatContextualUserRequest(
+              conversationContext,
+              userMessage,
+            ),
+          },
+        ],
+        onChunk,
+      );
+      return { response, pendingOptions: [] };
+    }
     // 1. INITIALIZE SUPERVISOR TOOLS
     // ========================================
 
@@ -63,6 +92,8 @@ export class SupervisorAgent {
       userMessage,
     );
 
+    const orderAgentTool = createOrderAgentTool(context);
+    const expenseAgentTool = createExpenseAgentTool(context);
     const modelWithAgents = llm.bindTools([
       groceryAgentTool,
       orderAgentTool,
@@ -148,7 +179,7 @@ MEMORY ROUTING RULES:
     // 3. SUPERVISOR ROUTING
     // ========================================
 
-    const response: any = await modelWithAgents.invoke([
+    const response = await modelWithAgents.invoke([
       {
         role: "system",
 
@@ -169,7 +200,7 @@ MEMORY ROUTING RULES:
 
     console.log(
       "SUPERVISOR TOOL CALLS:",
-      response.tool_calls?.map((call: any) => call.name),
+      response.tool_calls?.map((call) => call.name),
     );
 
     let updatedPendingOptions = pendingOptions;
@@ -178,7 +209,6 @@ MEMORY ROUTING RULES:
       agent: string;
 
       result: unknown;
-      responseMode?: "deterministic" | "agentic";
     }[] = [];
 
     const hasSpecializedAgent = Boolean(response.tool_calls?.length);
@@ -188,14 +218,17 @@ MEMORY ROUTING RULES:
     // ========================================
 
     if (response.tool_calls?.length) {
+      let groceryHandled = false;
       for (const toolCall of response.tool_calls) {
-        let toolResult: any;
+        let toolResult: unknown;
 
         // ====================================
         // GROCERY AGENT
         // ====================================
 
         if (toolCall.name === "grocery_agent") {
+          if (groceryHandled) continue;
+          groceryHandled = true;
           console.log("Supervisor → Grocery Agent");
 
           const currentGroceryTool = createGroceryAgentTool(
@@ -232,6 +265,9 @@ MEMORY ROUTING RULES:
 
           if (
             !toolResult ||
+            typeof toolResult !== "object" ||
+            !("lastResponse" in toolResult) ||
+            !("pendingOptions" in toolResult) ||
             typeof toolResult.lastResponse !== "string" ||
             !Array.isArray(toolResult.pendingOptions)
           ) {
@@ -251,14 +287,7 @@ MEMORY ROUTING RULES:
           agentResults.push({
             agent: toolCall.name,
 
-            result:
-              toolResult.responseMode === "deterministic"
-                ? toolResult.lastResponse
-                : formatAIResponse(toolResult.lastResponse),
-            responseMode:
-              toolResult.responseMode === "deterministic"
-                ? "deterministic"
-                : "agentic",
+            result: formatAIResponse(toolResult.lastResponse),
           });
 
           continue;
@@ -269,13 +298,13 @@ MEMORY ROUTING RULES:
         // ====================================
 
         if (toolCall.name === "order_agent") {
-          toolResult = await orderAgentTool.invoke(toolCall.args);
+          toolResult = await orderAgentTool.invoke({});
 
           // ==================================
           // EXPENSE AGENT
           // ==================================
         } else if (toolCall.name === "expense_agent") {
-          toolResult = await expenseAgentTool.invoke(toolCall.args);
+          toolResult = await expenseAgentTool.invoke({});
         } else {
           throw new Error(`Unknown supervisor tool: ${toolCall.name}`);
         }
@@ -306,49 +335,7 @@ MEMORY ROUTING RULES:
     }
 
     // ========================================
-    // 5. BUILD FINAL RESPONSE CONTEXT
-    // ========================================
-
-    const finalContext = hasSpecializedAgent
-      ? {
-          currentUser: {
-            name: conversationContext.currentUser.name,
-
-            firstName: conversationContext.currentUser.firstName,
-          },
-
-          currentGroup: {
-            name: conversationContext.group.name,
-
-            type: conversationContext.group.type,
-          },
-        }
-      : JSON.parse(formatConversationContext(conversationContext));
-
-    const finalPayload = {
-      userRequest: userMessage,
-
-      responseMode: hasSpecializedAgent ? "operation_result" : "conversation",
-
-      conversationContext: finalContext,
-
-      memoryProcessing: formatMemoryOperationContext(conversationContext),
-
-      workflowResults: agentResults,
-    };
-
-    console.log("FINAL RESPONSE MODE:", {
-      mode: finalPayload.responseMode,
-
-      includesHistory: !hasSpecializedAgent,
-
-      agents: agentResults.map((result) => result.agent),
-    });
-
-    // ========================================
-    // 6. PREPARE VERIFIED MEMORY CONFIRMATION
-    // ========================================
-
+    // Specialized agents return facts. Only the writer speaks to the group.
     const memoryConfirmation =
       conversationContext.memoryResult?.requestType === "mixed"
         ? formatMemoryResult(conversationContext)
@@ -356,143 +343,54 @@ MEMORY ROUTING RULES:
           ? "I couldn't process saved preferences for this request."
           : "";
 
-    // Stream verified memory confirmation first.
-
-    if (memoryConfirmation) {
-      await onChunk?.(`${memoryConfirmation}\n\n`);
-    }
-
-    const standaloneResult =
-      agentResults.length === 1 ? agentResults[0] : undefined;
-
-    if (
-      standaloneResult?.agent === "grocery_agent" &&
-      standaloneResult.responseMode === "deterministic" &&
-      typeof standaloneResult.result === "string"
-    ) {
-      console.log(
-        "FINAL RESPONSE MODE: deterministic_catalog_or_clarification",
+    if (hasSpecializedAgent || memoryConfirmation) {
+      const account = agentResults.some(
+        (r) => r.agent === "expense_agent" || r.agent === "order_agent",
       );
-      await onChunk?.(standaloneResult.result);
+      const facts = [
+        memoryConfirmation,
+        ...agentResults.map((r) =>
+          typeof r.result === "string" ? r.result : JSON.stringify(r.result),
+        ),
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+      const outcome = turnOutcome(
+        account ? "account" : memoryConfirmation ? "memory" : "shopping",
+        userMessage,
+        facts,
+        updatedPendingOptions,
+        conversationContext,
+      );
       return {
-        response: [memoryConfirmation, standaloneResult.result]
-          .filter(Boolean)
-          .join("\n\n"),
+        response: await streamOutcome(outcome, onChunk),
         pendingOptions: updatedPendingOptions,
       };
     }
 
-    // ========================================
-    // 7. STREAM FINAL RESPONSE
-    // ========================================
-
+    const finalPayload = {
+      userRequest: userMessage,
+      responseMode: "conversation",
+      conversationContext: JSON.parse(
+        formatConversationContext(conversationContext),
+      ),
+      memoryProcessing: formatMemoryOperationContext(conversationContext),
+      workflowResults: agentResults,
+    };
     const finalResponse = await streamFinalResponse(
       [
         {
           role: "system",
-
-          content: `
-${supervisorAgentFinalResponsePrompt}
-
-${conversationContextInstructions}
-
-FINAL RESPONSE CONTRACT:
-
-- Answer only the current user request.
-
-- In operation_result mode, use only the supplied
-  current workflow results for operational facts.
-
-- In conversation mode, use conversation history
-  for relevant conversational questions.
-
-- Never append a full cart unless the current user
-  explicitly requested to view the cart.
-
-- If an agent includes an unsolicited cart listing,
-  omit that listing.
-
-- Internal cart retrieval does not constitute
-  a user-facing cart display request.
-
-- Never append previous cart tables.
-
-- Never append unrelated information.
-
-- For successful modifications, confirm only
-  the affected items and relevant quantities.
-
-- For clear-cart requests, confirm the outcome
-  without displaying a table.
-
-- Never claim an operation succeeded if the
-  workflow result does not confirm success.
-
-- Preserve actual product names, quantities,
-  prices and option ordering.
-
-- If results are contradictory, acknowledge that
-  the outcome could not be verified.
-
-- Use the user's name when greeting them.
-
-- Do not greet the user during every grocery operation.
-
-- Do not end with generic follow-up questions.
-
-MEMORY RESPONSE CONTRACT:
-
-- Memory confirmations are generated separately
-  by the application.
-
-- Do not repeat memory confirmations.
-
-- Do not claim that a preference was saved,
-  updated or deleted.
-
-- For mixed requests, respond only to the remaining
-  grocery, order, expense or conversational request.
-
-- Do not reveal private stored memories.
-
-- Return only the relevant user-facing answer.
-
-- If memoryProcessing.processingFailed is true,
-  memory processing encountered an error.
-
-- Never say "I've noted your preference",
-  "I'll remember that", "I've saved your preference",
-  or similar phrases when memory processing failed.
-
-- Do not imply that persistent memory was updated
-  without a verified successful operation.
-
-- The application handles memory failure
-  notifications separately.
-            `.trim(),
+          content: [
+            supervisorAgentFinalResponsePrompt,
+            conversationContextInstructions,
+            "Answer in the user’s language, like a helpful roommate. No tools ran this turn. Never promise a split. For unresolved cart sharing requests ask for the product and full member names. Never imply a cart change, payment, order, or memory change. Use recent context only when relevant, and avoid repeating previous replies.",
+          ].join("\n\n"),
         },
-        {
-          role: "user",
-
-          content: JSON.stringify(finalPayload),
-        },
+        { role: "user", content: JSON.stringify(finalPayload) },
       ],
-
       onChunk,
     );
-
-    // ========================================
-    // 8. COMBINE PERSISTED RESPONSE
-    // ========================================
-
-    const combinedResponse = [memoryConfirmation, finalResponse]
-      .filter(Boolean)
-      .join("\n\n");
-
-    return {
-      response: combinedResponse,
-
-      pendingOptions: updatedPendingOptions,
-    };
+    return { response: finalResponse, pendingOptions: updatedPendingOptions };
   }
 }

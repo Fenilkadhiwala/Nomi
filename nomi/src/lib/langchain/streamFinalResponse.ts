@@ -11,10 +11,11 @@ export type OnResponseChunk = (chunk: string) => void | Promise<void>;
 export async function streamFinalResponse(
   messages: BaseMessageLike[],
   onChunk?: OnResponseChunk,
+  signal?: AbortSignal,
 ): Promise<string> {
   const filter = new StreamResponseFilter();
 
-  const stream = await llm.stream(messages);
+  const stream = await llm.stream(messages, { signal });
 
   let fullResponse = "";
 

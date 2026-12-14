@@ -3,7 +3,7 @@
 import { BORDER, GREEN } from "@/src/utils/constants";
 import { ActionIcon, Box, Group, Textarea, Tooltip } from "@mantine/core";
 
-import { ArrowUpIcon, PlusIcon } from "@phosphor-icons/react";
+import { ArrowUpIcon } from "@phosphor-icons/react";
 
 import { useState, type KeyboardEvent } from "react";
 
@@ -12,7 +12,6 @@ interface MessageComposerProps {
   sending?: boolean;
   disabled?: boolean;
   groupName?: string;
-  onAddAttachment?: () => void;
 }
 
 export function MessageComposer({
@@ -20,7 +19,6 @@ export function MessageComposer({
   sending = false,
   disabled = false,
   groupName,
-  onAddAttachment,
 }: MessageComposerProps) {
   const [message, setMessage] = useState("");
 
@@ -78,7 +76,7 @@ export function MessageComposer({
         styles={{
           input: {
             padding: "4px 2px 10px",
-            fontSize: 14,
+            fontSize: 16,
             lineHeight: 1.6,
             color: "#202521",
             background: "transparent",
@@ -87,27 +85,10 @@ export function MessageComposer({
         }}
       />
 
-      <Group justify="space-between" align="center" mt={2}>
-        <Tooltip
-          label={onAddAttachment ? "Add attachment" : "Attachments coming soon"}
-          withArrow
-        >
-          <ActionIcon
-            variant="subtle"
-            color="dark"
-            size={34}
-            radius="xl"
-            disabled={disabled || !onAddAttachment}
-            onClick={onAddAttachment}
-            aria-label="Add attachment"
-          >
-            <PlusIcon size={19} color={GREEN} weight="bold" />
-          </ActionIcon>
-        </Tooltip>
-
+      <Group justify="flex-end" align="center" mt={2}>
         <Tooltip label="Send message" withArrow>
           <ActionIcon
-            size={36}
+            size={44}
             radius="xl"
             variant="filled"
             color="dark"

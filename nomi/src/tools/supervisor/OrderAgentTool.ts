@@ -1,42 +1,13 @@
 import { OrderAgent } from "@/src/agents/order/OrderAgent";
+import type { AgentContext } from "@/src/types/agentContext";
 import { tool } from "@langchain/core/tools";
-import z from "zod";
+import { z } from "zod";
 
-const orderAgent = new OrderAgent();
-
-export const orderAgentTool = tool(
-  async ({ message }) => {
-    console.log("Supervisor → Order Agent");
-
-    await orderAgent.connect();
-
-    try {
-      const result = await orderAgent.run(message);
-
-      return typeof result === "string" ? result : JSON.stringify(result);
-    } finally {
-      await orderAgent.disconnect();
-    }
-  },
-  {
+export function createOrderAgentTool(ctx: AgentContext) {
+  return tool(async () => new OrderAgent().run(ctx), {
     name: "order_agent",
-
-    description: `
-Delegate the user's request to the Order Agent.
-
-Use this agent for:
-- placing orders
-- cancelling orders
-- checking order status
-- modifying delivery information
-- managing an existing order
-
-Do not use this agent for product searching
-or expense management.
-    `.trim(),
-
-    schema: z.object({
-      message: z.string().min(1).describe("The user's order-related request"),
-    }),
-  },
-);
+    description:
+      "Review cart checkout, order status, payment recording and cancellation. The user can say 'place order' to start cart review. Only the volunteering payer can approve privately.",
+    schema: z.object({}),
+  });
+}

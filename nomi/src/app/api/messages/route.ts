@@ -82,10 +82,30 @@ export async function GET(request: NextRequest) {
           created_at
         FROM public.messages
         WHERE thread_id = $1
+        AND (metadata->>'reply_pending' IS DISTINCT FROM 'true' OR created_at < now()-interval '20 seconds')
         ORDER BY created_at ASC, id ASC
       `,
       [threadId],
     );
+
+    // Keep previously consumed cards resolved after reloads on any device.
+    const groups = result.rows.flatMap((row) =>
+      Array.isArray(row.metadata?.suggestions) ? row.metadata.suggestions : [],
+    );
+    if (groups.length) {
+      const { rows } = await pool.query(
+        "SELECT message_id,item_index,product_id FROM public.nomi_product_picks WHERE group_id=$1 AND message_id=ANY($2::bigint[])",
+        [
+          groupId,
+          groups.map((g) => g.sourceMessageId).filter(Number.isSafeInteger),
+        ],
+      );
+      const chosen = new Map(
+        rows.map((r) => [r.message_id + "-" + r.item_index, r.product_id]),
+      );
+      for (const g of groups)
+        g.selectedProductId = chosen.get(g.sourceMessageId + "-" + g.itemIndex);
+    }
 
     // 5. Return the authorized conversation.
     return NextResponse.json(

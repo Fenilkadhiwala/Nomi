@@ -1,0 +1,158 @@
+.inner {
+  max-width: 780px;
+  margin: 0 auto;
+  padding: clamp(14px, 3vw, 32px) clamp(12px, 3vw, 28px) 64px;
+  font-variant-numeric: tabular-nums;
+}
+.heading,
+.breakdown > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+}
+.title {
+  font-size: 24px;
+  line-height: 1.25;
+  letter-spacing: -0.03em;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.totals {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: #214b3c;
+  border-radius: 20px;
+  padding: 22px 0;
+  margin-bottom: 18px;
+  color: #def2e8;
+  font-size: 14px;
+}
+.totals > div {
+  padding: 0 clamp(14px, 4vw, 32px);
+  overflow-wrap: anywhere;
+}
+.totals > div + div {
+  border-left: 1px solid #ffffff47;
+  color: #ffe3ba;
+}
+.totals strong {
+  display: block;
+  font-size: clamp(20px, 4vw, 30px);
+  letter-spacing: -0.025em;
+  margin-top: 4px;
+}
+.list {
+  border-radius: 20px;
+  border: 1px solid #e1e7e0;
+  background: white;
+  overflow: hidden;
+}
+.list > p {
+  padding: 20px;
+  margin: 0;
+  color: #56685d;
+}
+.list > * + * {
+  border-top: 1px solid #e9eee9;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: clamp(8px, 1.5vw, 16px);
+  padding: 17px clamp(12px, 2vw, 20px);
+  width: 100%;
+  cursor: pointer;
+  text-align: left;
+  color: inherit;
+  background: white;
+  list-style: none;
+}
+.row::-webkit-details-marker {
+  display: none;
+}
+.row:hover,
+.person[open] .row {
+  background: #f7faf6;
+}
+.row:focus-visible {
+  outline: 2px solid #326c55;
+  outline-offset: -3px;
+}
+.avatar {
+  display: grid;
+  place-items: center;
+  color: #24523f;
+  background: #e6f1e8;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  font-size: 14px;
+  font-weight: 700;
+  flex: none;
+}
+.label {
+  flex: 1;
+  min-width: 0;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.label small,
+.even,
+.credit,
+.debit {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+  color: #64736a;
+}
+.label small {
+  margin-top: 3px;
+}
+.credit,
+.debit,
+.even {
+  text-align: right;
+  flex: none;
+}
+.credit {
+  color: #146447;
+}
+.debit {
+  color: #ae432b;
+}
+.credit strong,
+.debit strong,
+.even strong {
+  display: block;
+  font-weight: 700;
+  font-size: 16px;
+}
+.person[open] .caret {
+  transform: rotate(90deg);
+}
+.breakdown {
+  background: #f7faf6;
+  padding: 0 24px 12px clamp(20px, 6vw, 76px);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.breakdown > div {
+  border-top: 1px solid #e3ebe3;
+  padding: 10px 0;
+}
+@media (max-width: 480px) {
+  .avatar {
+    width: 36px;
+    height: 36px;
+  }
+  .label {
+    font-size: 14px;
+  }
+  .credit strong,
+  .debit strong,
+  .even strong {
+    font-size: 14px;
+  }
+}

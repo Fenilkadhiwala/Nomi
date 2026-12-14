@@ -1,10 +1,5 @@
-import Image from "next/image";
-import { ChatComponent } from "../components/Chat/ChatComponent";
+import { redirect } from "next/navigation";
 
 export default function Home() {
-  return (
-    <div>
-      <ChatComponent />
-    </div>
-  );
+  redirect("/dashboard");
 }

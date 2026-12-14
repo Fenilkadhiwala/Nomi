@@ -1,0 +1,476 @@
+import type { Member } from "./expense.service";
+
+const aliases = new Map([
+  ["milks", "milk"],
+  ["breads", "bread"],
+  ["egg", "eggs"],
+  ["onion", "onions"],
+  ["banana", "bananas"],
+]);
+export function termKey(input: string) {
+  const text = input.trim().toLowerCase().replace(/\s+/g, " ");
+  return aliases.get(text) ?? text;
+}
+
+export function commandText(message: string) {
+  return message
+    .toLowerCase()
+    .trim()
+    .replace(/^@?nomi[,\s]+/, "")
+    .replace(/^please\s+/, "")
+    .replace(/[.!]+$/, "")
+    .replace(/,? please$/, "")
+    .trim();
+}
+// Availability questions are read-only, even when previous turns have open choices.
+export function availabilityTerm(message: string) {
+  const text = commandText(message)
+    .replace(/^(?:hey|hi|hello|bro|dude)[,\s]+/, "")
+    .replace(/^@?nomi[,\s]+/, "")
+    .replace(/[?!.]+$/, "")
+    .trim();
+  const match =
+    text.match(
+      /^(?:do you (?:have|carry|sell|stock)|have you got|can i see) (.+)$/,
+    ) ?? text.match(/^(?:is|are) (.+) (?:available|in stock)$/);
+  if (!match) return null;
+  const term = match[1]
+    .replace(/^(?:any|some|a|an|the) /, "")
+    .replace(/ (?:available|in stock)$/, "")
+    .trim();
+  if (
+    !/^[\p{L}\d][\p{L}\d% &'’.-]{0,99}$/u.test(term) ||
+    /\b(?:add|remove|clear|buy|order|orders|cart|basket|payment|expenses?|and|or|then|if|not|recipes?|recepies?|ingredients?|ideas?|meal|advice|recommendations?|suggestions?|tips|history|preferences?|memories|memory|account|information|saved|favorite|my|our|usual|it|that|them|those|these|this|options|anything|something)\b/.test(
+      term,
+    )
+  )
+    return null;
+  return termKey(term);
+}
+
+export function browseTerm(message: string) {
+  const inquiry = availabilityTerm(message);
+  if (inquiry) return inquiry;
+  const match = commandText(message)
+    .replace(/\?$/, "")
+    .match(
+      /^(?:show(?: me)?|browse|find)(?: options for)? ([a-z0-9% -]{2,80}?)(?: options)?$/,
+    );
+  if (
+    !match ||
+    /\b(recipes?|recepies?|ingredients?|ideas?|meals?|substitutes?|cart|orders?|expenses?|my|balance|us|our|history|common|and|the)\b/.test(
+      match[1],
+    )
+  )
+    return null;
+  return termKey(match[1]);
+}
+export function placeOrder(message: string) {
+  return /^(?:place|confirm) (?:(?:the|my|our|this) )?order(?: now)?$/.test(
+    commandText(message),
+  );
+}
+// Only the original, explicit whole-cart instruction authorizes a bulk delete.
+export function clearCartRequest(message: string) {
+  const t = commandText(message)
+    .replace(/\s+/g, " ")
+    .replace(/^(?:yes|yeah|ok|okay)[, ]+/, "")
+    .replace(/^(?:can|could|would) you (.+?)\??$/, "$1")
+    .replace(/^please /, "");
+  return /^(?:clear|empty|remove|delete) (?:(?:everything|all(?: (?:the )?items)?) (?:in|from|out of) )?(?:my |our |the |this )?(?:whole |entire |full )?(?:group |shared )?(?:cart|basket)$/.test(
+    t,
+  );
+}
+
+export function commonRemoval(message: string) {
+  const match = commandText(message).match(
+    /^(?:remove|delete) (?:the )?(?:common|shared) (.+?)(?: from (?:the |our |my )?(?:group )?cart)?$/,
+  );
+  if (
+    !match ||
+    /\b(?:all|and|or|except|if|unless|only|not|one|two|three)\b|[?,;:]|^\d/.test(
+      match[1],
+    )
+  )
+    return null;
+  return termKey(match[1]);
+}
+
+export function cookingQuestion(message: string) {
+  const text = commandText(message);
+  return (
+    /\b(?:recipes?|recepies?|meal plans?|dinner ideas?|how (?:do i|to|can i) (?:cook|prepare|make)|what can i (?:cook|make))\b/.test(
+      text,
+    ) &&
+    !/\b(?:cart|add|order|buy|remove|remember|save|prices?|available|stock)\b/.test(
+      text,
+    )
+  );
+}
+
+export function freshAdd(message: string) {
+  const text = commandText(message);
+  return (
+    /^(?:can you |could you )?(?:please )?add\s+/.test(text) ||
+    /^common(?:\s*:|\s+\w+)/.test(text)
+  );
+}
+export function parseAdd(message: string, members: Member[], user: number) {
+  if (!freshAdd(message)) return null;
+  let body = commandText(message)
+    .replace(/^(?:can you|could you) (.+)\?$/, "$1")
+    .replace(/^(?:can you |could you )?(?:please )?add\s+/, "")
+    .replace(/\s+to (?:the |my |our )?(?:group )?cart$/, "");
+  const commonList = /^common\s*:/i.test(body);
+  if (commonList) {
+    body =
+      "common " +
+      body
+        .replace(/^common\s*:\s*/, "")
+        .replace(/^[ \t]*[-*•][ \t]+/gm, "")
+        .replace(/\r?\n+/g, ",");
+  }
+  if (
+    /\b(if|unless|except|instead|not|never|without|or|then|also|more|another|than|maybe|remove|order|expense|expenses|it|them|these|those|that|one of|remember|always|only when)\b|[?;:!\n]/.test(
+      body,
+    )
+  )
+    return null;
+  const common = /\bcommon\b/.test(body);
+  body = body
+    .replace(/\b(?:as )?common\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  let memberIds: number[] | undefined;
+  const parts = body.split(/\s+(?:only )?(?:for|split (?:with|between))\s+/);
+  let everyone = common;
+  if (parts.length > 1) {
+    body = parts[0];
+    const names = parts[1]
+      .replace(/^only /, "")
+      .replace(/ only$/, "")
+      .trim();
+    if (/^(everyone|all|the group|everyone in (?:the|this) group)$/.test(names))
+      everyone = true;
+    else if (!common) {
+      memberIds = resolveSplitMembers(names, members, user);
+      if (!memberIds || parts.length > 2)
+        return {
+          error: "Who should split this? Use each member’s full name.",
+        } as const;
+    }
+  }
+  const words = [
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+  ];
+  const items = body
+    .split(/\s*(?:,|\band\b|&)\s*/)
+    .filter(Boolean)
+    .map((part) => {
+      const count = part.match(
+        /^(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:(?:x|of)\s+)?/,
+      );
+      const quantity = count ? Number(count[1]) || words.indexOf(count[1]) : 1;
+      const itemHint = termKey(
+        part
+          .slice(count?.[0].length ?? 0)
+          .replace(
+            /^(?:a |an |some |my usual |our usual |usual |bags? of |packs? of )/,
+            "",
+          ),
+      );
+      return { quantity, itemHint };
+    });
+  if (
+    !items.length ||
+    items.length > (commonList ? 30 : 8) ||
+    items.some(
+      (i) =>
+        !i.itemHint ||
+        i.quantity < 1 ||
+        i.quantity > 999 ||
+        i.itemHint.length > 100,
+    )
+  )
+    return null;
+  return { items, shared: everyone || !!memberIds || undefined, memberIds };
+}
+
+type PickRow = { user_id: number; product_id: number };
+// Newest deliberate selections first. Never reinforce an automatic addition.
+export function learnedPick(history: PickRow[], user: number, shared = false) {
+  const personal = history.filter((p) => p.user_id === user);
+  if (
+    !shared &&
+    personal.length >= 2 &&
+    personal[0].product_id === personal[1].product_id
+  )
+    return personal[0].product_id;
+  const recent = history.slice(0, 3);
+  if (
+    recent.length === 3 &&
+    new Set(recent.map((p) => p.user_id)).size >= 2 &&
+    recent.every((p) => p.product_id === recent[0].product_id) &&
+    (shared ||
+      !personal.length ||
+      personal[0].product_id === recent[0].product_id)
+  )
+    return recent[0].product_id;
+}
+
+export function resolveSplitMembers(
+  names: string,
+  members: Member[],
+  user: number,
+) {
+  const ids = new Set<number>();
+  for (const name of names
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .split(/\s*(?:,|\band\b|&)\s*/)
+    .filter(Boolean)) {
+    const matches = members.filter((m) => {
+      if (["me", "myself", "i"].includes(name)) return m.id === user;
+      const full = m.name.toLowerCase().trim().replace(/\s+/g, " ");
+      return full === name || full.split(" ")[0] === name;
+    });
+    if (matches.length !== 1) return undefined;
+    ids.add(matches[0].id);
+  }
+  return ids.size ? [...ids] : undefined;
+}
+
+function itemSplitCommand(text: string) {
+  const request = text
+    .replace(/\s+/g, " ")
+    .replace(/^(?:can|could|would) you (?:please )?(.+?)\??$/, "$1")
+    .replace(/^(?:please )?(?:remember to |make sure to )?/, "");
+  if (
+    /\b(?:don't|dont|never|not|unless|if|except|orders?|expenses?|bills?|payments?|repayments?|always|every time)\b|\?/.test(
+      request,
+    )
+  )
+    return null;
+  const explicit = request.match(
+    /^(?:split|share) (.+?) (?:equally )?(for|between|with|among) (.+)$/,
+  );
+  if (
+    !explicit &&
+    /^(?:add|buy|remove|find|show|is|why|how|who|what)\b/.test(request)
+  )
+    return null;
+  const correction = request.match(
+    /^(?:[^,]+,\s*(?=this ))?((?:this |the )?[^,]+?) is (?:only )?(for) (.+)$/,
+  );
+  const match = explicit ?? correction;
+  if (!match || (!explicit && !/\b(?:me|myself|everyone)\b/.test(match[3])))
+    return null;
+  const term = termKey(
+    match[1].replace(/^(?:the|this|that) (?!(?:one|item)$)/, ""),
+  );
+  const names = match[3]
+    .replace(/ only$/, "")
+    .replace(/'s account(?: split)?$/, "");
+  return {
+    kind: "item_split",
+    term,
+    names,
+    includeSender: match[2] === "with",
+  } as const;
+}
+
+// Parse the whole instruction before changing any cart lines. In particular,
+// an exception without recipients must never fall back to sharing everything.
+export function cartSharing(text: string) {
+  const t = text
+    .replace(/\s+/g, " ")
+    .replace(/[, ]+(?:okay|ok|please)\??$/, "")
+    .trim();
+  if (
+    /\b(?:not|never|don't|dont|if|unless|why|should we|what|order|expense|tomorrow)\b|\?/.test(
+      t,
+    )
+  )
+    return null;
+  const scope =
+    /(?:^|[ ,;.])(?:(?:make|mark|set|keep) )?(everything(?: else)?|all(?: (?:these|the))?(?: items| groceries)?|the rest|rest|these|the whole cart)(?: in (?:the |our |my )?cart)?(?: is| are| should be| as)? (?:for )?(?:common|shared(?: with everyone)?|for everyone)\b/;
+  const m = scope.exec(t);
+  if (!m) return null;
+  const before = t
+    .slice(0, m.index)
+    .replace(/[,;. ]+$/, "")
+    .replace(/\s+and$/, "");
+  const after = t.slice(m.index + m[0].length).replace(/^[,;. ]+/, "");
+  const clarification = {
+    kind: "cart_split",
+    error:
+      "No cart change. Which items are exceptions and who should share them? Please include full names.",
+  } as const;
+  if (before && after) return clarification;
+  const clause = (before || after)
+    .replace(
+      /^(?:but |and )?(?:(?:except|exept|apart from|except for|just|only) )?/,
+      "",
+    )
+    .replace(/^for /, "");
+  if (!clause && (before || after || /else|rest/.test(m[1])))
+    return clarification;
+  const exceptions: { terms: string[]; names: string }[] = [];
+  if (clause) {
+    for (const part of clause.split(
+      /\s*;\s*|,\s*(?=[^,;]+? (?:are |is )?(?:for|between) )/,
+    )) {
+      const match = part.match(
+        /^(?:(?:just|only|the|split) )*(.+?) (?:are |is |should be )?(?:only |just )?(?:in )?(?:for|between|among) (.+)$/,
+      );
+      if (!match) return clarification;
+      const terms = match[1]
+        .split(/\s*(?:,|&|\band\b)\s*/)
+        .map((s) => termKey(s.replace(/^the /, "")));
+      if (terms.some((s) => !s)) return clarification;
+      exceptions.push({ terms, names: match[2].replace(/^only | only$/g, "") });
+    }
+  }
+  return { kind: "cart_split", exceptions } as const;
+}
+
+// Short grocery lists are read-only searches until the sender picks products.
+// A trailing shared instruction applies to this list, not unrelated cart lines.
+export function groceryList(message: string) {
+  const raw = commandText(message);
+  const parts = raw.split(
+    /(?:[,;.\n]\s*|\s+)(?=(?:everything|all items|all these) (?:is |are )?(?:for )?common\b)/,
+  );
+  const plan = parts.length === 2 ? cartSharing(parts[1]) : null;
+  if (
+    !plan &&
+    (/^(?:add|common|please|show|find|remove|split|share|clear|hey|guys|ok|okay|can|could|what|why|how|yes|no|done)\b/.test(
+      raw,
+    ) ||
+      /\b(?:cart|order|common|recipe|expenses?|for|between|please|nomi|split|remove|add)\b/.test(
+        raw,
+      ))
+  )
+    return null;
+  const list = parts[0].replace(/^add /, "").replace(/[,;.\s]+$/, "");
+  if (
+    /\b(?:between|for|except|only|shared|common|cart|remove|delete|split)\b/.test(
+      list,
+    )
+  )
+    return null;
+  if (!/[,\n]/.test(list) && !plan) return null;
+  const terms = list
+    .split(/[,\n]+|\s+and\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (
+    terms.length < 2 ||
+    terms.length > 12 ||
+    terms.some((t) => !/^([1-9]\d{0,2} )?[\p{L}][\p{L}\d'’% -]{0,50}$/u.test(t))
+  )
+    return null;
+  const items = terms.map((term) => ({
+    itemHint: termKey(term.replace(/^\d+ /, "")),
+    quantity: Number(term.match(/^\d+ /)?.[0] ?? 1),
+  }));
+  return { items, plan };
+}
+
+export function checkoutCommand(message: string) {
+  const t = commandText(message).replaceAll("’", "'");
+  if (groceryList(t)?.plan) return null;
+  const sharingPlan = cartSharing(t);
+  if (sharingPlan) return sharingPlan;
+  if (
+    /^(?:done[, ]+)?(?:(?:can|could|would) you )?(?:please )?(?:just )?(?:show(?: me)?|list|view|display|open|what's in|what is in|what do we have in|check) (?:(?:all )?(?:the )?items in )?(?:(?:the|my|our|current|group) )*cart(?: items| contents)?(?: please)?\??$/.test(
+      t,
+    ) ||
+    t === "cart"
+  )
+    return { kind: "cart_view" } as const;
+  if (
+    /^(?:okay[, ]+)?(?:nomi[, ]+)?(?:you can |please )?place (?:the )?order[., ]+i(?:'ll| will) pay(?: for (?:this one|it|this order))?$/.test(
+      t,
+    )
+  )
+    return { kind: "review" } as const;
+  const report = t.match(
+    /^i (?:paid|sent) ([\p{L}.' -]{1,70}?) \$?(\d{1,7})(?:\.(\d{1,2}))?(?: for (?:order )?#?(\d{1,9}))?$/u,
+  );
+  if (report)
+    return {
+      kind: "report",
+      payee: report[1].trim(),
+      cents: Number(report[2]) * 100 + Number((report[3] ?? "").padEnd(2, "0")),
+      order: report[4] ? Number(report[4]) : undefined,
+    } as const;
+  const sharing = itemSplitCommand(t);
+  if (sharing) return sharing;
+  const change = t.match(
+    /^(?:make|mark) (?:the )?([a-z0-9% -]+?) (?:as )?(common|personal)$/,
+  );
+  if (change)
+    return {
+      kind: "sharing",
+      term: termKey(change[1]),
+      shared: change[2] === "common",
+    } as const;
+  if (
+    placeOrder(message) ||
+    /^(?:start checkout|review (?:the |our )?order|check out|checkout)$/.test(t)
+  )
+    return { kind: "review" } as const;
+  if (
+    /^(?:looks good|everything looks good|continue|continue checkout|cart looks good|approve cart)$/.test(
+      t,
+    )
+  )
+    return { kind: "continue" } as const;
+  if (
+    /^(?:i(?:'ll| will| can)(?: make (?:the )?payment| pay(?: for (?:it|this|this order))?)|let me pay|i'm paying)$/.test(
+      t,
+    )
+  )
+    return { kind: "claim" } as const;
+  if (/^(?:i can't pay|release payment|let someone else pay)$/.test(t))
+    return { kind: "release" } as const;
+  if (t === "cancel checkout") return { kind: "dismiss" } as const;
+  if (
+    /^(?:change|update|edit) (?:my |the )?(?:delivery address|address|card|payment method)$/.test(
+      t,
+    )
+  )
+    return { kind: "details" } as const;
+  if (
+    /^(?:i paid|i have paid|confirm payment|pay now|record payment)(?: (?:for )?order #?\d+)?$/.test(
+      t,
+    )
+  )
+    return { kind: "payment" } as const;
+  const approval = t.match(
+    /^confirm (?:the )?(?:split|expense) for order #?(\d{1,10})$/,
+  );
+  if (approval)
+    return { kind: "confirm_split", order: Number(approval[1]) } as const;
+  const match = t.match(
+    /^(?:add|create|show|calculate|post|split)(?: (?:the |a )?(?:split|expenses?|expense split))?(?: for)? (?:the |my |our )?(?:last |latest )?order(?:\s*#?\s*(\d{1,10}))?$/,
+  );
+  if (match && /split|expense/.test(t))
+    return {
+      kind: "split",
+      order: match[1] ? Number(match[1]) : undefined,
+    } as const;
+  return null;
+}

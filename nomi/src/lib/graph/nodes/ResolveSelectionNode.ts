@@ -178,7 +178,7 @@ ${productsText}
 
     const existingIndex = items.findIndex(
       (item) =>
-        item.productId === selected.id && item.addedBy === state.senderId,
+        item.productId === String(selected.id) && item.addedBy === state.senderId,
     );
 
     if (existingIndex !== -1) {
@@ -206,7 +206,7 @@ ${productsText}
 
       const newItem: CartItem = {
         id: crypto.randomUUID(),
-        productId: selected.id,
+        productId: String(selected.id),
         name: selected.name,
         priceCents: selected.price_cents,
         quantity,

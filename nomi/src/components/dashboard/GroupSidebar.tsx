@@ -55,6 +55,7 @@ const SIDEBAR_ACTIVE = "rgba(255,255,255,0.14)";
 
 interface GroupSidebarProps {
   onAddMember?: (groupId: number) => void;
+  showSelection?: boolean;
   onGroupSelect?: () => void;
 }
 
@@ -64,6 +65,7 @@ type MemberMode = "existing" | "email";
 export function GroupSidebar({
   onAddMember,
   onGroupSelect,
+  showSelection = true,
 }: GroupSidebarProps) {
   const groups = useGroupStore((state) => state.groups);
 
@@ -491,7 +493,8 @@ export function GroupSidebar({
         ) : (
           <Stack gap={5}>
             {sortedGroups.map((group) => {
-              const selected = Number(group.id) === Number(activeGroupId);
+              const selected =
+                showSelection && Number(group.id) === Number(activeGroupId);
 
               const canInviteMembers =
                 group.role === "owner" || group.role === "admin";

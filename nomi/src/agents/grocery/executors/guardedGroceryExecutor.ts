@@ -55,6 +55,7 @@ export type GuardedToolName =
 export type GuardedToolInvoker = (
   toolName: GuardedToolName,
   args: Record<string, unknown>,
+  selection?: PendingProductGroup,
 ) => Promise<unknown>;
 
 export type GuardedExecutorInput = {
@@ -242,6 +243,7 @@ export async function executeGuardedGrocery(input: GuardedExecutorInput) {
   async function executeMutation(
     operationIndex: number,
     request: MutationRequest,
+    selection?: PendingProductGroup,
   ): Promise<VerifiedCartItem> {
     if (stopMutations) {
       throw new Error("A previous mutation has an unknown outcome.");
@@ -256,7 +258,11 @@ export async function executeGuardedGrocery(input: GuardedExecutorInput) {
 
     try {
       const raw = parseResult(
-        await invokeTool(request.toolName, mutationArguments(request)),
+        await invokeTool(
+          request.toolName,
+          mutationArguments(request),
+          selection,
+        ),
       );
 
       // Additional identity and quantity checks
@@ -413,6 +419,7 @@ export async function executeGuardedGrocery(input: GuardedExecutorInput) {
     const now = Date.now();
 
     pendingOptions.push({
+      shared: /\bcommon\b/i.test(originalRequest) || undefined,
       itemIndex,
 
       itemHint: operation.itemHint!,
@@ -624,7 +631,7 @@ export async function executeGuardedGrocery(input: GuardedExecutorInput) {
             (item) => item.itemIndex !== group.itemIndex,
           );
 
-          await executeMutation(operationIndex, request);
+          await executeMutation(operationIndex, request, group);
 
           outcomes.push({
             status: "added",

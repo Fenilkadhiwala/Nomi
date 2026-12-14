@@ -1,0 +1,7 @@
+.launch
+.netlify
+.env*
+data/*.sql
+data/*.csv
+scripts/reset-local-users.mjs
+scripts/migrations

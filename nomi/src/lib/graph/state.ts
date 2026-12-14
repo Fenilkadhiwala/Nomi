@@ -13,6 +13,7 @@ export type CartItem = {
 };
 
 export type PendingProduct = {
+  image_url?: string | null;
   id: number;
   brand?: string | null;
   name: string;
@@ -21,6 +22,9 @@ export type PendingProduct = {
 };
 
 export type PendingProductGroup = {
+  selectedProductId?: number;
+  shared?: boolean;
+  memberIds?: number[];
   itemIndex: number;
 
   itemHint: string;
@@ -48,6 +52,8 @@ export type QueuedItem = {
 };
 
 export const GraphState = Annotation.Root({
+  shareCard: Annotation<import("../../services/share-card").ShareCard | null>(),
+  cartSnapshot: Annotation<import("../../services/expense.service").Basket | null>(),
   message: Annotation<string>(),
   senderId: Annotation<string>(),
   groupId: Annotation<number>(),

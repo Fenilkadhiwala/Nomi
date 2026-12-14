@@ -22,7 +22,7 @@ const EVENT_NAMES = {
   error: "assistant-stream-error",
 } as const;
 
-const FLUSH_INTERVAL = 100;
+const FLUSH_INTERVAL = 65;
 const MAX_CHUNK_BYTES = 3000;
 
 export function createAssistantStream(

@@ -37,7 +37,7 @@ export async function changeQuantityNode(
   const targetItem = state.items[result.itemIndex];
   const delta =
     result.type === "increase" ? result.quantityDelta : -result.quantityDelta;
-  const newQuantity = Math.max(0, targetItem.quantity + delta);
+  const newQuantity = Math.max(0, (targetItem.quantity ?? 1) + delta);
 
   const updatedItems = state.items.map((item, idx) =>
     idx === result.itemIndex ? { ...item, quantity: newQuantity } : item,

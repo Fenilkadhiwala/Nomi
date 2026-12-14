@@ -1,3 +1,7 @@
+import { streamOutcome, turnOutcome } from "@/src/lib/langchain/nomiReply";
+import { pool } from "@/src/lib/db/pool";
+import { referencesChoices } from "../productChoices";
+import { freshAdd } from "@/src/services/shopping-intent";
 import { getResponseStreamCallback } from "@/src/lib/langchain/responseStreamContext";
 
 import { requireConversationContext } from "@/src/lib/memory/conversationContext";
@@ -8,7 +12,7 @@ import type { State } from "../state";
 
 import { createAgentContext } from "@/src/types/agentContext";
 
-import { SupervisorAgent } from "@/src/agents/supervisor/SupervisorAgent";
+import { SupervisorAgent } from "@/src/agents/supervisor/supervisorAgent";
 
 const supervisorAgent = new SupervisorAgent();
 
@@ -41,10 +45,11 @@ export async function supervisorNode(state: State) {
       formatMemoryResult(conversationContext) ||
       "I couldn't identify a preference to save or remove.";
 
-    await onChunk?.(response);
-
     return {
-      lastResponse: response,
+      lastResponse: await streamOutcome(
+        turnOutcome("memory", state.message, response, [], conversationContext),
+        onChunk,
+      ),
 
       pendingOptions: state.pendingOptions,
     };
@@ -60,10 +65,11 @@ export async function supervisorNode(state: State) {
       "Viewing them directly in group chats " +
       "is not supported yet.";
 
-    await onChunk?.(response);
-
     return {
-      lastResponse: response,
+      lastResponse: await streamOutcome(
+        turnOutcome("memory", state.message, response, [], conversationContext),
+        onChunk,
+      ),
 
       pendingOptions: state.pendingOptions,
     };
@@ -73,14 +79,38 @@ export async function supervisorNode(state: State) {
   // 4. PROCESS NORMAL AND MIXED REQUESTS
   // ========================================
 
+  let active = state.pendingOptions.filter(
+    (g) =>
+      g.expiresAt &&
+      Date.parse(g.expiresAt) > Date.now() &&
+      g.requestedByUserId === context.userId &&
+      g.groupId === context.groupId,
+  );
+  if (!referencesChoices(state.message, active)) active = [];
+  if (active.length) {
+    const consumed = await pool.query(
+      "SELECT message_id,item_index FROM public.nomi_product_picks WHERE group_id=$1 AND user_id=$2 AND message_id=ANY($3::bigint[])",
+      [context.groupId, context.userId, active.map((g) => g.sourceMessageId)],
+    );
+    active = active.filter(
+      (g) =>
+        !consumed.rows.some(
+          (r) =>
+            Number(r.message_id) === Number(g.sourceMessageId) &&
+            r.item_index === g.itemIndex,
+        ),
+    );
+  }
   const result = await supervisorAgent.run(
     state.message,
 
-    state.pendingOptions,
+    active,
 
     context,
 
-    conversationContext,
+    freshAdd(state.message)
+      ? { ...conversationContext, conversationHistory: [] }
+      : conversationContext,
 
     onChunk,
   );

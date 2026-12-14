@@ -95,13 +95,14 @@ export async function addToCart(
         quantity,
         added_by
       )
-      VALUES ($1, $2, $3, $4)
+      SELECT $1,$2,$3,$4 FROM public.carts WHERE id=$1 AND status='active' FOR UPDATE
 
       ON CONFLICT (cart_id, product_id, added_by)
 
       DO UPDATE SET
         quantity = cart_items.quantity + EXCLUDED.quantity,
         updated_at = NOW()
+      WHERE cart_items.quantity + EXCLUDED.quantity <= 999
 
       RETURNING *
     `,
@@ -156,6 +157,7 @@ export async function updateCartItemQuantity(
   cartId: number,
   cartItemId: number,
   quantity: number,
+  userId: number,
 ) {
   const { rows } = await pool.query<CartItemRow>(
     `
@@ -164,9 +166,11 @@ export async function updateCartItemQuantity(
           updated_at = NOW()
       WHERE cart_id = $1
         AND id = $2
+        AND added_by=$4
+        AND cart_id IN (SELECT id FROM public.carts WHERE id=$1 AND status='active' FOR UPDATE)
       RETURNING *
     `,
-    [cartId, cartItemId, quantity],
+    [cartId, cartItemId, quantity, userId],
   );
 
   return rows[0] ?? null;
@@ -180,6 +184,7 @@ export async function adjustCartItemQuantity(
   cartId: number,
   cartItemId: number,
   quantityChange: number,
+  userId: number,
 ) {
   const { rows } = await pool.query<CartItemRow>(
     `
@@ -188,10 +193,12 @@ export async function adjustCartItemQuantity(
           updated_at = NOW()
       WHERE cart_id = $1
         AND id = $2
-        AND quantity + $3 > 0
+        AND added_by=$4
+        AND cart_id IN (SELECT id FROM public.carts WHERE id=$1 AND status='active' FOR UPDATE)
+        AND quantity + $3 BETWEEN 1 AND 999
       RETURNING *
     `,
-    [cartId, cartItemId, quantityChange],
+    [cartId, cartItemId, quantityChange, userId],
   );
 
   return rows[0] ?? null;
@@ -201,15 +208,30 @@ export async function adjustCartItemQuantity(
 // REMOVE CART ITEM
 // ============================================
 
-export async function removeCartItem(cartId: number, cartItemId: number) {
+export async function removeCartItem(
+  cartId: number,
+  cartItemId: number,
+  userId: number,
+) {
   const { rows } = await pool.query<CartItemRow>(
     `
+      WITH removed AS (
       DELETE FROM public.cart_items
       WHERE cart_id = $1
         AND id = $2
+        AND (added_by=$3 OR EXISTS (
+          SELECT 1 FROM public.nomi_shared_lines
+          WHERE cart_id=$1 AND item_id=$2 AND member_ids IS NULL
+        ))
+        AND cart_id IN (SELECT id FROM public.carts WHERE id=$1 AND status='active' FOR UPDATE)
       RETURNING *
+      ), cleared AS (
+        DELETE FROM public.nomi_shared_lines s USING removed r
+        WHERE s.cart_id=r.cart_id AND s.item_id=r.id
+      )
+      SELECT * FROM removed
     `,
-    [cartId, cartItemId],
+    [cartId, cartItemId, userId],
   );
 
   return rows[0] ?? null;

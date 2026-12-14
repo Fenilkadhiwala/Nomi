@@ -1,0 +1,14 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "buildCommand": "npm run build -- --webpack",
+  "regions": ["iad1"],
+  "redirects": [
+    {
+      "source": "/:path*",
+      "has": [{ "type": "host", "value": "www.shopwithnomi.com" }],
+      "destination": "https://shopwithnomi.com/:path*",
+      "permanent": true
+    }
+  ]
+}

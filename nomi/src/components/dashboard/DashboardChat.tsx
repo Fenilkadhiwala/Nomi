@@ -1,6 +1,11 @@
 "use client";
+import { choiceCaption } from "@/src/lib/graph/productChoices";
+import styles from "./ShoppingChat.module.css";
+import { CheckoutCard } from "./CheckoutCard";
+import { SharePreview, CartPreview, ChatChoices, type Panel } from "../Shopping";
 
 import {
+  ActionIcon,
   Box,
   Group,
   Paper,
@@ -8,15 +13,11 @@ import {
   Stack,
   Text,
   Title,
-  SimpleGrid,
-  UnstyledButton,
   Flex,
 } from "@mantine/core";
 
 import {
-  ShoppingCartIcon,
-  WalletIcon,
-  HouseIcon,
+  ArrowDownIcon,
   UserPlusIcon,
   SignOutIcon,
   PencilSimpleIcon,
@@ -73,13 +74,14 @@ const STREAM_CLEANUP_INTERVAL = 15000;
 
 const STREAM_TIMEOUT = 120000;
 
-const SCROLL_THRESHOLD = 100;
+const SCROLL_THRESHOLD = 24;
 
 // =====================================================
 // TYPES
 // =====================================================
 
 interface DashboardChatProps {
+  openShopping: (panel: Panel) => void;
   user: AuthUser;
   buddyConfig?: BuddyConfig | null;
 }
@@ -256,29 +258,14 @@ function getSystemEventIcon(message: ChatMessage) {
 // SUGGESTIONS
 // =====================================================
 
-const suggestions = [
-  {
-    title: "Plan groceries",
-    prompt: "Help me plan groceries for this week",
-    icon: ShoppingCartIcon,
-  },
-  {
-    title: "Split expenses",
-    prompt: "Help us split our household expenses",
-    icon: WalletIcon,
-  },
-  {
-    title: "Household tasks",
-    prompt: "Help us organize household tasks",
-    icon: HouseIcon,
-  },
-];
-
-// =====================================================
 // DASHBOARD CHAT
 // =====================================================
 
-export function DashboardChat({ user, buddyConfig }: DashboardChatProps) {
+export function DashboardChat({
+  user,
+  buddyConfig,
+  openShopping,
+}: DashboardChatProps) {
   const groups = useGroupStore((state) => state.groups);
 
   const activeGroupId = useGroupStore((state) => state.activeGroupId);
@@ -295,6 +282,7 @@ export function DashboardChat({ user, buddyConfig }: DashboardChatProps) {
 
   return (
     <ChatConversation
+      openShopping={openShopping}
       key={threadId ?? "no-group"}
       user={user}
       buddyConfig={buddyConfig}
@@ -310,6 +298,7 @@ export function DashboardChat({ user, buddyConfig }: DashboardChatProps) {
 // =====================================================
 
 function ChatConversation({
+  openShopping,
   user,
   buddyConfig,
   threadId,
@@ -328,6 +317,7 @@ function ChatConversation({
 
   const [loadingMessages, setLoadingMessages] = useState(true);
 
+  const [liveIds,setLiveIds]=useState<Set<string>>(()=>new Set());
   const [streamingMessages, setStreamingMessages] = useState<
     Record<string, StreamingChatMessage>
   >({});
@@ -345,6 +335,7 @@ function ChatConversation({
   const mountedRef = useRef(true);
 
   const stickToBottomRef = useRef(true);
+  const [showJump, setShowJump] = useState(false);
 
   const completedStreamsRef = useRef(new Set<string>());
 
@@ -409,6 +400,7 @@ function ChatConversation({
         viewport.scrollHeight - viewport.clientHeight - y;
 
       stickToBottomRef.current = distanceFromBottom < SCROLL_THRESHOLD;
+      setShowJump(!stickToBottomRef.current);
     },
     [],
   );
@@ -485,6 +477,7 @@ function ChatConversation({
       const streamId = getMessageStreamId(incoming);
 
       if (incoming.role === "assistant" && streamId) {
+        setLiveIds(ids=>ids.has(streamId)?ids:new Set([...ids,streamId].slice(-40)))
         markStreamCompleted(streamId);
       }
 
@@ -1434,6 +1427,34 @@ function ChatConversation({
     ].sort(compareMessages);
   }, [messages, activeStreams]);
 
+  const hasHistory = visibleMessages.some((m) => m.role !== "system");
+  const quickActions = (
+    <nav
+      aria-label="Shopping shortcuts"
+      className={styles.actions}
+    >
+      {[
+        { title: "Browse bread", icon: "🍞", run: () => handleSend("Bread") },
+        { title: "Find butter", icon: "🧈", run: () => handleSend("Butter") },
+        {
+          title: "View group cart",
+          icon: "🛒",
+          run: () => openShopping("Cart"),
+        },
+      ].map((a) => (
+        <button
+          type="button"
+          disabled={loading}
+          key={a.title}
+          onClick={a.run}
+          className={styles.shortcut}
+        >
+          <span aria-hidden="true">{a.icon}</span>
+          {a.title}
+        </button>
+      ))}
+    </nav>
+  );
   const showThinking = loading && !responseReceived;
 
   // ===================================================
@@ -1512,87 +1533,6 @@ function ChatConversation({
               EMPTY CONVERSATION
               ================================= */}
 
-          {!loadingMessages && threadId && visibleMessages.length === 0 && (
-            <Stack
-              align="center"
-              gap={0}
-              py={{
-                base: 30,
-                sm: 65,
-              }}
-            >
-              <Box mb={22}>
-                <NomiAvatar size={64} />
-              </Box>
-
-              <Title
-                order={2}
-                ta="center"
-                c={TEXT}
-                fz={{
-                  base: 25,
-                  sm: 32,
-                }}
-                fw={700}
-                style={{
-                  letterSpacing: "-0.9px",
-                }}
-              >
-                Hi {user.name.split(" ")[0]},{" I'm Nomi."}
-              </Title>
-
-              <Text mt={12} maw={440} ta="center" c={MUTED} fz={14} lh={1.7}>
-                Your AI assistant for groceries, shared expenses, and everyday
-                household planning. What would you like to do today?
-              </Text>
-
-              <SimpleGrid
-                cols={{
-                  base: 1,
-                  sm: 3,
-                }}
-                spacing={12}
-                mt={34}
-                w="100%"
-                maw={650}
-              >
-                {suggestions.map((suggestion) => {
-                  const Icon = suggestion.icon;
-
-                  return (
-                    <UnstyledButton
-                      key={suggestion.title}
-                      disabled={loading || !threadId}
-                      onClick={() => void handleSend(suggestion.prompt)}
-                    >
-                      <Paper
-                        p="md"
-                        radius="lg"
-                        bg="white"
-                        h="100%"
-                        style={{
-                          border: `1px solid ${BORDER}`,
-
-                          transition: "border-color 150ms ease",
-                        }}
-                      >
-                        <Icon size={23} color={GREEN} weight="duotone" />
-
-                        <Text mt={12} fw={650} fz={13} c={TEXT}>
-                          {suggestion.title}
-                        </Text>
-
-                        <Text mt={5} fz={11} c={MUTED}>
-                          Ask Nomi to help
-                        </Text>
-                      </Paper>
-                    </UnstyledButton>
-                  );
-                })}
-              </SimpleGrid>
-            </Stack>
-          )}
-
           {/* =================================
               CHAT MESSAGES
               ================================= */}
@@ -1669,6 +1609,18 @@ function ChatConversation({
 
             const isAssistant = message.role === "assistant";
 
+            const choices = isAssistant
+              ? message.metadata?.suggestions?.filter(
+                  (c) => c.groupId === Number(groupId) && c.products.length &&
+                    c.sourceMessageId != null &&
+                    String(c.sourceMessageId) === String(message.metadata?.reply_to_message_id),
+                )
+              : undefined;
+            const shareCard = isAssistant ? message.metadata?.shareCard : undefined;
+            const cardOnly = (shareCard || message.metadata?.cartSnapshot) && /^\$[\d,]+\.\d{2}$/.test(message.content);
+            const caption = cardOnly ? "" : isAssistant
+              ? choiceCaption(message.content, choices)
+              : message.content;
             const isMine =
               !isAssistant && String(message.sender_id) === senderId;
 
@@ -1757,39 +1709,41 @@ function ChatConversation({
                     alignItems: isMine ? "flex-end" : "flex-start",
                   }}
                 >
-                  {/* Sender name */}
-
-                  <Text
-                    px={isAssistant ? 0 : 5}
-                    fz={12}
-                    fw={650}
-                    c={isAssistant ? GREEN : MUTED}
-                  >
-                    {senderName}
-                  </Text>
-
-                  {/* =======================
-                      NOMI RESPONSE
-                      ======================= */}
+                  {!isAssistant && (
+                    <Text px={5} fz={12} fw={650} c={MUTED}>
+                      {senderName}
+                    </Text>
+                  )}
 
                   {isAssistant ? (
-                    <Box
-                      w="100%"
-                      miw={0}
-                      style={{
-                        overflowWrap: "anywhere",
-                      }}
-                    >
+                    <div className={styles.nomiBubble} data-choices={Boolean(choices?.length || shareCard || message.metadata?.cartSnapshot)}>
+                      <Text fz={12} fw={700} c={GREEN} pr={32} mb={4}>
+                        {senderName}
+                      </Text>
                       {isStreaming && !message.content ? (
                         <ProcessingIndicator />
-                      ) : (
+                      ) : caption ? (
                         <NomiResponse
-                          content={message.content}
+                          content={caption}
                           streaming={isStreaming}
+                          animate={!!streamId&&liveIds.has(streamId)}
                           onUpdate={scrollToBottom}
                         />
+                      ) : null}
+                      {shareCard && (
+                        <SharePreview card={shareCard} user={Number(user.id)} openOrders={() => openShopping("Orders")} />
                       )}
-                    </Box>
+                      {message.metadata?.cartSnapshot && (
+                        <CartPreview basket={message.metadata.cartSnapshot} />
+                      )}
+                      {groupId && choices && (
+                        <ChatChoices
+                          group={Number(groupId)}
+                          user={Number(user.id)}
+                          choices={choices}
+                        />
+                      )}
+                    </div>
                   ) : (
                     /* =====================
                        HUMAN MESSAGE BUBBLE
@@ -1860,6 +1814,15 @@ function ChatConversation({
               NOMI PROCESSING INDICATOR
               ================================= */}
 
+          {!loadingMessages && threadId && !hasHistory && !loading && (
+            <section className={styles.welcome}>
+              <NomiAvatar size={54} />
+              <h2>Hi {user.name.trim().split(" ")[0]}!</h2>
+              <p>What would you like to do today?</p>
+              {quickActions}
+            </section>
+          )}
+          {groupId&&!loadingMessages&&<CheckoutCard key={groupId} group={groupId} user={Number(user.id)} revision={visibleMessages.at(-1)?.id?.toString()} send={handleSend} disabled={loading} scroll={scrollToBottom} openCart={()=>openShopping("Cart")}/>}
           {showThinking && (
             <Flex
               align="flex-start"
@@ -1877,13 +1840,12 @@ function ChatConversation({
                 <NomiAvatar size={34} />
               </Box>
 
-              <Stack gap={6}>
-                <Text fz={12} fw={650} c={GREEN}>
+              <div className={styles.nomiBubble}>
+                <Text fz={12} fw={700} c={GREEN} mb={4}>
                   Nomi
                 </Text>
-
                 <ProcessingIndicator />
-              </Stack>
+              </div>
             </Flex>
           )}
         </Stack>
@@ -1908,7 +1870,32 @@ function ChatConversation({
           flexShrink: 0,
         }}
       >
-        <Box maw={900} mx="auto">
+        <Box maw={900} mx="auto" pos="relative">
+          {showJump && threadId && !loadingMessages && (
+            <ActionIcon
+              type="button"
+              aria-label="Jump to latest message"
+              title="Jump to latest message"
+              variant="default"
+              radius="xl"
+              size={40}
+              pos="absolute"
+              bottom="calc(100% + 10px)"
+              left="50%"
+              style={{
+                transform: "translateX(-50%)",
+                zIndex: 2,
+                boxShadow: "0 2px 8px rgba(24, 60, 44, 0.14)",
+              }}
+              onClick={() => {
+                stickToBottomRef.current = true;
+                setShowJump(false);
+                scrollToBottom();
+              }}
+            >
+              <ArrowDownIcon size={19} weight="bold" color={GREEN} />
+            </ActionIcon>
+          )}
           <MessageComposer
             onSend={handleSend}
             sending={loading}

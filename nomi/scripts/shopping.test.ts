@@ -1,0 +1,1423 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import pg from "pg";
+import {
+  type Basket,
+  type Receipt,
+  split,
+  balances,
+  outstanding,
+} from "../src/services/expense.service";
+import {
+  shopping,
+  actionSchema,
+  fingerprint,
+} from "../src/services/order.service";
+import { productLinks } from "../src/services/product-links";
+import { pool } from "../src/lib/db/pool";
+const b: Basket = {
+  cartId: 1,
+  members: [3, 1, 2].map((id) => ({ id, name: String(id) })),
+  lines: [
+    {
+      id: 1,
+      productId: 1,
+      name: "Milk",
+      unit: 250,
+      quantity: 2,
+      owner: 1,
+      shared: false,
+    },
+    {
+      id: 2,
+      productId: 1,
+      name: "Milk",
+      unit: 250,
+      quantity: 1,
+      owner: 2,
+      shared: false,
+    },
+    {
+      id: 3,
+      productId: 3,
+      name: "Oil",
+      unit: 100,
+      quantity: 1,
+      owner: 3,
+      shared: true,
+    },
+  ],
+};
+const paid: Receipt = {
+  id: 1,
+  payer: 1,
+  status: "paid",
+  expensePosted: true,
+  basket: b,
+  fee: 5,
+  created: "",
+  received: [],
+};
+test("same product, distinct owners, shared remainder and fees", () => {
+  assert.deepEqual(
+    split(b, 5).shares.map((s) => s.cents),
+    [536, 285, 34],
+  );
+  for (let i = 0; i < 500; i++) {
+    const result = split(b, i);
+    assert.equal(
+      result.shares.reduce((n, s) => n + s.cents, 0),
+      850 + i,
+    );
+  }
+});
+test("actual receipt replaces estimates and skips unavailable items", () => {
+  const actual = {
+    ...b,
+    lines: b.lines.map((l, i) => ({ ...l, actualCents: [0, 315, 0][i] })),
+  };
+  assert.deepEqual(
+    split(actual, 20).shares.map((s) => s.cents),
+    [0, 335, 0],
+  );
+  assert.throws(() => split({ ...b, members: b.members.slice(1) }));
+  assert.throws(() => split(b, -1));
+  assert.throws(() => split(b, 0.1));
+});
+test("paid only, no self debt, repayments and reverse balances", () => {
+  assert.deepEqual(outstanding({ ...paid, status: "cancelled" }), []);
+  assert.deepEqual(outstanding({ ...paid, status: "placed" }), []);
+  assert.deepEqual(
+    outstanding({ ...paid, received: [2] }).map((s) => s.id),
+    [3],
+  );
+  assert.equal(balances([paid], 2)[0].cents, -285);
+  assert.equal(
+    balances([paid, { ...paid, id: 2, payer: 2 }], 1).find((x) => x.id === 2)
+      ?.cents,
+    -251,
+  );
+});
+test("cart revision covers group members, pricing and quantities", () => {
+  for (const other of [
+    { ...b, members: b.members.slice(1) },
+    { ...b, lines: b.lines.map((l) => ({ ...l, unit: 300 })) },
+    { ...b, lines: b.lines.map((l) => ({ ...l, quantity: 3 })) },
+  ])
+    assert.notEqual(fingerprint(b), fingerprint(other));
+  assert.equal(actionSchema.safeParse({ kind: "checkout" }).success, false);
+  assert.equal(
+    actionSchema.safeParse({ kind: "paid", order: 1, fee: 0, totals: [-1] })
+      .success,
+    false,
+  );
+  assert.equal(
+    actionSchema.safeParse({ kind: "add", unit: 20, quantity: 0, product: 1 })
+      .success,
+    false,
+  );
+});
+test("retailer paths give search terms only", () => {
+  assert.deepEqual(
+    productLinks(
+      "https://www.walmart.com/ip/Whole-Milk/123?track=a https://www.costco.com/olive-oil.product.132.html https://www.instacart.com/products/123-white-bread",
+    ),
+    ["Whole Milk", "olive oil", "white bread"],
+  );
+  assert.deepEqual(
+    productLinks(
+      "https://walmart.com.example.com/ip/tea https://example.com/products/beans",
+    ),
+    [],
+  );
+  assert.deepEqual(productLinks("https://walmart.com/ip/123"), [""]);
+});
+test("migration creates only shopping objects without requiring ownership or references on existing tables", async () => {
+  const sql = await readFile("scripts/shopping.sql", "utf8");
+  assert.doesNotMatch(sql, /(?:ALTER\s+TABLE|REFERENCES)\s+public\.(?!nomi_)/i);
+  assert.match(sql, /CREATE TABLE IF NOT EXISTS public.nomi_shared_lines/i);
+});
+// Use a separate schema on the explicitly selected test database. Never touch application tables.
+test(
+  "Postgres checkout, authorization, payment, repayment and cancellation",
+  { skip: !process.env.NOMI_TEST_DATABASE_URL },
+  async (t) => {
+    const db = new pg.Client({
+      connectionString: process.env.NOMI_TEST_DATABASE_URL,
+    });
+    await db.connect();
+    const schema = "test_" + randomUUID().replaceAll("-", "");
+    const query = (sql: string, params?: unknown[]) =>
+      db.query(sql.replaceAll("public.", schema + "."), params);
+    try {
+      await db.query("CREATE SCHEMA " + schema);
+      await db.query("SET search_path TO " + schema);
+      await db.query(`CREATE TABLE users(id serial primary key,name text);
+ CREATE TABLE household_groups(id serial primary key);
+ CREATE TABLE messages(id serial primary key,thread_id text,sender_id text,content text,role text,metadata jsonb,created_at timestamptz default now());
+ CREATE TABLE household_group_members(group_id int,user_id int);
+ CREATE TABLE products(id serial primary key,brand text,name text,pack_size text,price_cents int,image_url text,keywords text[]);
+ CREATE TABLE carts(id serial primary key,group_id int,status text,updated_at timestamptz);
+ CREATE UNIQUE INDEX active ON carts(group_id) WHERE status='active';
+ CREATE TABLE cart_items(id serial primary key,cart_id int,product_id int,added_by int,quantity int,updated_at timestamptz,unique(cart_id,product_id,added_by));
+ INSERT INTO users VALUES(1,'A'),(2,'B');
+ INSERT INTO household_groups VALUES(1);
+ INSERT INTO household_group_members VALUES(1,1),(1,2);
+ INSERT INTO products VALUES(1,'','Milk','',200,null);`);
+      const migration = await readFile("scripts/shopping.sql", "utf8");
+      await query(migration);
+      await query(migration);
+      t.mock.method(pool, "connect", async () => ({ query, release() {} }));
+      const a = { groupId: 1, userId: 1 },
+        other = { ...a, userId: 2 };
+      await assert.rejects(shopping({ ...a, userId: 3 }), /denied/);
+      const add = { kind: "add", product: 1, quantity: 1, unit: 200 } as const;
+      const old = await shopping(other, add);
+      const updated = await shopping(a, add);
+      await assert.rejects(
+        shopping(a, {
+          kind: "edit",
+          line: 1,
+          quantity: 0,
+          shared: false,
+          version: updated.version,
+        }),
+        /own items/,
+      );
+      await assert.rejects(
+        shopping(a, { kind: "review", version: old.version }),
+        /changed/,
+      );
+      const edit = {
+        kind: "edit",
+        line: 1,
+        quantity: 1,
+        shared: true,
+        version: updated.version,
+      } as const;
+      const shared = await shopping(other, edit);
+      assert.deepEqual(
+        shared.basket.lines.map((l) => l.shared),
+        [true, false],
+      );
+      const personal = await shopping(other, {
+        ...edit,
+        version: shared.version,
+        shared: false,
+      });
+      assert.deepEqual(
+        personal.basket.lines.map((l) => l.shared),
+        [false, false],
+      );
+      async function approval(version: string) {
+        const opened = await shopping(other, { kind: "review", version });
+        const token = opened.review!.token;
+        await assert.rejects(
+          shopping(a, { kind: "continue", version, token }),
+          /Only/,
+        );
+        await shopping(other, { kind: "continue", version, token });
+        const claimed = await shopping(a, { kind: "claim", version, token });
+        const approval = {
+          kind: "checkout",
+          token: claimed.review!.token,
+          version,
+          method: "card",
+          approved: true,
+        } as const;
+        await assert.rejects(shopping(other, approval), /Only/);
+        return approval;
+      }
+      const checkout = await approval(personal.version);
+      const placed = await shopping(a, checkout);
+      assert.equal(placed.basket.lines.length, 0);
+      assert.equal(placed.orders.length, 1);
+      assert.equal(placed.orders[0].orderedBy, 2);
+      assert.equal(placed.orders[0].payer, 1);
+      await assert.rejects(
+        shopping(other, { kind: "split", order: 1 }),
+        /pending/,
+      );
+      await assert.rejects(shopping(a, checkout), /changed/);
+      const payment = {
+        kind: "paid",
+        order: 1,
+        fee: 11,
+        totals: [222, 201],
+      } as const;
+      await assert.rejects(
+        shopping(other, { ...payment, totals: [222, 201] }),
+        /Only/,
+      );
+      const result = await shopping(a, { ...payment, totals: [222, 201] });
+      const chat = async (
+        id: number,
+        message: string,
+        currentMessageId?: number,
+      ) =>
+        conversationContextStorage.run(
+          {
+            currentMessageId,
+            currentUser: { id },
+            group: { id: 1 },
+          } as ConversationContext,
+          () =>
+            checkoutNode({
+              groupId: 1,
+              senderId: String(id),
+              message,
+            } as State),
+        );
+      assert.equal(result.posted, false);
+      assert.deepEqual(outstanding(result.orders[0]), []);
+      assert.deepEqual(balances(result.orders, 2), []);
+      const proposal = (
+        await db.query("SELECT metadata FROM messages ORDER BY id DESC LIMIT 1")
+      ).rows[0].metadata.shareCard;
+      assert.equal(proposal.kind, "proposal");
+      assert.equal(proposal.order, 1);
+      assert.equal(proposal.payer.id, 1);
+      assert.equal(proposal.total, 434);
+      for (const prompt of [
+        "add expense for last order",
+        "show split for order #1",
+        "calculate split for order #1",
+      ])
+        assert.deepEqual((await chat(1, prompt)).shareCard, proposal);
+      assert.match(
+        (await chat(2, "confirm split for order #1")).lastResponse!,
+        /Only the payer/,
+      );
+      await assert.rejects(
+        shopping(a, { kind: "receive", order: 1, member: 2 }),
+        /outstanding/,
+      );
+      assert.equal(
+        (await db.query("SELECT * FROM nomi_expense_shares")).rowCount,
+        0,
+      );
+      const posted = (await chat(1, "confirm split for order #1")).shareCard;
+      assert.ok(posted?.kind === "posted" && posted.postedNow);
+      const repeated = (await chat(1, "confirm split for order #1")).shareCard;
+      assert.ok(repeated?.kind === "posted" && !repeated.postedNow);
+      assert.equal(outstanding((await shopping(a)).orders[0])[0].cents, 227);
+      assert.equal(
+        (await shopping(other, { kind: "split", order: 1 })).posted,
+        false,
+      );
+      assert.equal(
+        (await db.query("SELECT * FROM nomi_expense_shares")).rowCount,
+        2,
+      );
+      await assert.rejects(
+        shopping(a, { ...payment, totals: [222, 201] }),
+        /closed/,
+      );
+      const report = await shopping(other, {
+        kind: "report",
+        payee: "A",
+        cents: 227,
+        order: 1,
+      });
+      assert.deepEqual(report.claims, []);
+      assert.equal((await shopping(a)).claims[0].cents, 227);
+      assert.equal(outstanding(report.orders[0]).length, 1);
+      const received = { kind: "receive", order: 1, member: 2 } as const;
+      await assert.rejects(shopping(other, received), /Only/);
+      assert.deepEqual(
+        outstanding((await shopping(a, received)).orders[0]),
+        [],
+      );
+      await assert.rejects(shopping(a, received), /outstanding/);
+      const next = await shopping(a, add);
+      await shopping(a, await approval(next.version));
+      assert.equal(
+        (await shopping(a, { kind: "cancel", order: 2 })).orders[0].status,
+        "cancelled",
+      );
+      const choice = { ...add, choice: { message: 8, index: 0 } };
+      await db.query(
+        "INSERT INTO messages(thread_id,role,metadata) VALUES ('group_1','assistant',$1)",
+        [
+          {
+            reply_to_message_id: 8,
+            suggestions: [
+              {
+                sourceMessageId: 8,
+                itemIndex: 0,
+                groupId: 1,
+                requestedByUserId: 1,
+                itemHint: "milk",
+                quantity: 1,
+                products: [{ id: 1, price_cents: 200 }],
+                expiresAt: new Date(Date.now() + 60000).toISOString(),
+                shared: true,
+                memberIds: [2],
+              },
+            ],
+          },
+        ],
+      );
+      await assert.rejects(shopping(other, choice), /expired/);
+      await assert.rejects(shopping(a, { ...choice, quantity: 1000 }));
+      await assert.rejects(
+        shopping(a, { ...choice, quantity: 3, unit: 100 }),
+        /expired/,
+      );
+      const adjusted = await shopping(a, { ...choice, quantity: 3 });
+      assert.equal(adjusted.basket.lines[0].quantity, 3);
+      assert.deepEqual(adjusted.basket.lines[0].memberIds, [2]);
+      const selected = await shopping(a, {
+        kind: "edit",
+        line: adjusted.basket.lines[0].id,
+        version: adjusted.version,
+        quantity: 1,
+      });
+      assert.deepEqual(selected.basket.lines[0].memberIds, [2]);
+      assert.equal(selected.basket.lines[0].imageUrl, "/api/product-image/1");
+      await assert.rejects(shopping(a, choice), /Already selected/);
+      assert.equal((await shopping(a)).basket.lines[0].quantity, 1);
+      const everyone = await shopping(a, {
+        kind: "common",
+        version: selected.version,
+        shared: true,
+      });
+      assert.deepEqual(
+        split(everyone.basket).shares.map((p) => p.cents),
+        [100, 100],
+      );
+      assert.match((await chat(1, "place order")).lastResponse!, /Review the/);
+      assert.match((await chat(1, "Looks good")).lastResponse!, /Who will pay/);
+      assert.match(
+        (await chat(2, "I will make payment")).lastResponse!,
+        /private checkout/,
+      );
+      const draft = await shopping(other);
+      await shopping(other, {
+        kind: "checkout",
+        version: draft.version,
+        token: draft.review!.token,
+        approved: true,
+        method: "card",
+        address: "Example Avenue",
+      });
+      const order = (await shopping(a)).orders[0];
+      assert.equal(order.orderedBy, 1);
+      assert.equal(order.payer, 2);
+      assert.ok(!JSON.stringify(order).includes("Example Avenue"));
+      // Simulate a hosted session without making network calls or using provider credentials.
+      const {
+        rows: [attempt],
+      } = await db.query(
+        "UPDATE nomi_orders SET payment_mode='stripe_test',stripe_session='cs_test_demo' WHERE id=$1 RETURNING payment_attempt",
+        [order.id],
+      );
+      await assert.rejects(
+        shopping(other, { kind: "paid", order: order.id, fee: 0 }),
+        /Stripe/,
+      );
+      const event = {
+        id: "cs_test_demo",
+        livemode: false,
+        currency: "usd",
+        mode: "payment",
+        payment_status: "paid",
+        status: "complete",
+        metadata: { attempt: attempt.payment_attempt },
+        amount_total: 200,
+      };
+      await reconcile({ ...event, amount_total: 1 });
+      assert.equal((await shopping(a)).orders[0].status, "placed");
+      await reconcile(event);
+      await reconcile(event);
+      assert.equal((await shopping(a)).orders[0].status, "paid");
+      assert.match(
+        (await chat(1, "Nomi, please add split for order #" + order.id))
+          .lastResponse!,
+        /Test payments cannot create expenses/,
+      );
+      assert.equal(
+        (
+          await db.query(
+            "SELECT * FROM nomi_expense_shares WHERE order_id=$1",
+            [order.id],
+          )
+        ).rowCount,
+        0,
+      );
+      const command = (message: string) =>
+        conversationContextStorage.run(
+          {
+            currentUser: { id: 2 },
+            group: { id: 1, members: people },
+            userMemories: [],
+          } as unknown as ConversationContext,
+          () =>
+            shoppingCommandNode({
+              message,
+              groupId: 1,
+              senderId: "2",
+            } as State),
+        );
+      const personalOnly = await shopping(a, add);
+      const line = personalOnly.basket.lines[0].id;
+      const remove = {
+        kind: "edit",
+        line,
+        quantity: 0,
+        shared: false,
+      } as const;
+      await assert.rejects(
+        shopping(other, { ...remove, version: personalOnly.version }),
+        /own items/,
+      );
+      const subset = await shopping(a, {
+        ...remove,
+        quantity: 1,
+        shared: true,
+        memberIds: [1],
+        version: personalOnly.version,
+      });
+      await assert.rejects(
+        shopping(other, { ...remove, version: subset.version }),
+        /own items/,
+      );
+      const common = await shopping(a, {
+        kind: "common",
+        shared: true,
+        version: subset.version,
+      });
+      await assert.rejects(
+        shopping(other, { ...remove, quantity: 2, version: common.version }),
+        /own items/,
+      );
+      await command("Nomi, remove common milk");
+      assert.equal((await shopping(a)).basket.lines.length, 0);
+      const first = await shopping(a, { ...add, shared: true });
+      const both = await shopping(other, add);
+      await assert.rejects(
+        shopping(other, { kind: "clear", version: first.version }),
+        /changed/,
+      );
+      await shopping(a, { kind: "review", version: both.version });
+      assert.equal((await shopping(a)).basket.lines.length, 2);
+      await command("Clear my whole cart");
+      const cleared = await shopping(a);
+      assert.equal(cleared.basket.lines.length, 0);
+      assert.equal(cleared.review, undefined);
+      assert.deepEqual(cleared.orders, both.orders);
+      assert.equal(
+        (
+          await db.query("SELECT * FROM nomi_shared_lines WHERE cart_id=$1", [
+            both.basket.cartId,
+          ])
+        ).rowCount,
+        0,
+      );
+      await shopping(a, add);
+      await command("Yes please clear everything from cart");
+      assert.equal((await shopping(a)).basket.lines.length, 0);
+
+      // A card click has no separate user chat turn. A follow-up must edit only
+      // that member's picked line, even with another shopper in the cart.
+      await db.query(`UPDATE users SET name='Nabhi Shah' WHERE id=1;
+        UPDATE users SET name='Fenil Kadhiwala' WHERE id=2;
+        INSERT INTO users VALUES(3,'Fenil 42');
+        INSERT INTO household_group_members VALUES(1,3);
+        INSERT INTO products(id,brand,name,pack_size,price_cents) VALUES(2,'Gits','Soan Papdi','8.8 oz box',349);
+        ALTER SEQUENCE messages_id_seq RESTART WITH 1000; ALTER TABLE cart_items ALTER COLUMN updated_at SET DEFAULT now()`);
+      await shopping(a, add);
+      const {
+        rows: [source],
+      } = await db.query(
+        "INSERT INTO messages(thread_id,sender_id,role,content) VALUES('group_1','1','user','Do you have Soan Papdi?') RETURNING id",
+      );
+      await db.query(
+        "INSERT INTO messages(thread_id,role,metadata) VALUES ('group_1','assistant',$1)",
+        [
+          {
+            reply_to_message_id: source.id,
+            suggestions: [
+              {
+                sourceMessageId: source.id,
+                itemIndex: 0,
+                groupId: 1,
+                requestedByUserId: 1,
+                itemHint: "soan papdi",
+                quantity: 4,
+                products: [{ id: 2, price_cents: 349 }],
+                expiresAt: new Date(Date.now() + 60000).toISOString(),
+              },
+            ],
+          },
+        ],
+      );
+      await shopping(a, {
+        kind: "add",
+        product: 2,
+        unit: 349,
+        quantity: 1,
+        choice: { message: source.id, index: 0 },
+      });
+      await shopping(other, add);
+      const request = "Remember to split this one for me and Fenil Kadhiwala";
+      const changed = (await chat(1, request, source.id + 2)).shareCard;
+      assert.ok(changed?.kind === "estimate");
+      assert.match(changed.allocations[0].product, /Soan Papdi/);
+      assert.deepEqual(changed.allocations[0].people, [
+        "Nabhi Shah",
+        "Fenil Kadhiwala",
+      ]);
+      const v = await shopping(a);
+      const selectedLine = v.basket.lines.find((l) => l.productId === 2)!;
+      assert.equal(selectedLine.quantity, 1);
+      assert.equal(selectedLine.shared, true);
+      assert.deepEqual(selectedLine.memberIds, [1, 2]);
+      assert.ok(
+        v.basket.lines.filter((l) => l.productId !== 2).every((l) => !l.shared),
+      );
+      assert.deepEqual(
+        split({ ...v.basket, lines: [selectedLine] }).shares.map(
+          (s) => s.cents,
+        ),
+        [175, 174, 0],
+      );
+      assert.match(
+        (await chat(1, "Split Soan Papdi with Fenil")).lastResponse!,
+        /full names/,
+      );
+      assert.match(
+        (await chat(2, "Split Soan Papdi with Nabhi Shah")).lastResponse!,
+        /exact product/,
+      );
+      await db.query(
+        "INSERT INTO messages(thread_id,sender_id,role,content) VALUES('group_1','1','user','Another question')",
+      );
+      assert.match(
+        (await chat(1, request, source.id + 4)).lastResponse!,
+        /product name/,
+      );
+      assert.equal((await shopping(a)).version, v.version);
+      assert.equal(
+        (await chat(1, "This Soan Papdi is for me and Fenil 42")).shareCard
+          ?.kind,
+        "estimate",
+      );
+      assert.deepEqual(
+        (await shopping(a)).basket.lines.find((l) => l.productId === 2)
+          ?.memberIds,
+        [1, 3],
+      );
+      await shopping(a, {
+        kind: "clear",
+        version: (await shopping(a)).version,
+      });
+      const groceries = [
+        ["Paper Towels", 999, 1],
+        ["Raw Sugar", 250, 2],
+        ["Salt", 249, 2],
+        ["Classic White Bread", 349, 2],
+        ["Large Eggs", 429, 2],
+        ["Bananas", 69, 10],
+        ["Tomato Ketchup", 549, 1],
+        ["Alphonso Mango Ice Cream", 729, 2],
+      ] as const;
+      for (const [i, [name, unit, quantity]] of groceries.entries()) {
+        await db.query(
+          "INSERT INTO products(id,name,price_cents,image_url) VALUES($1,$2,$3,$4)",
+          [20 + i, name, unit, "/api/product-image/" + (20 + i)],
+        );
+        await shopping(i < 3 ? a : other, {
+          kind: "add",
+          product: 20 + i,
+          unit,
+          quantity,
+          shared: i < 3,
+        });
+      }
+      const listed = await chat(2, "Done, just list my cart");
+      assert.equal(listed.cartSnapshot?.lines.length, 8);
+      assert.ok(listed.cartSnapshot?.lines.every((l) => l.imageUrl));
+      assert.equal(split(listed.cartSnapshot!).total, 6250);
+      await chat(
+        2,
+        "Okay Nomi, you can place the order. I will pay for this one",
+      );
+      const oldReview = (await shopping(other)).review!;
+      assert.equal(oldReview.phase, "review");
+      const fixed = await chat(
+        2,
+        "Nomi, only eggs are in between Nabhi and Fenil 42, everything else Is common Okay?",
+      );
+      assert.equal(fixed.shareCard?.kind, "estimate");
+      const corrected = await shopping(other);
+      assert.equal(corrected.review?.phase, "review");
+      assert.notEqual(corrected.review?.token, oldReview.token);
+      assert.deepEqual(
+        split(corrected.basket).shares.map((s) => s.cents),
+        [2227, 1797, 2226],
+      );
+      assert.deepEqual(corrected.basket.lines[4].memberIds, [1, 3]);
+      assert.ok(
+        corrected.basket.lines.every(
+          (l) => l.shared && (l.productId === 24 || !l.memberIds),
+        ),
+      );
+      await chat(
+        2,
+        "Nomi everything is for common, just eggs are for Nabhi and Fenil 42.",
+      );
+      assert.equal((await shopping(a)).version, corrected.version);
+      for (const invalid of [
+        "everything is common except eggs",
+        "Everything is common except eggs for Fenil",
+        "everything is common except oats for Nabhi",
+      ]) {
+        assert.match((await chat(2, invalid)).lastResponse!, /No cart change/);
+        assert.equal((await shopping(a)).version, corrected.version);
+      }
+      const more = await shopping(a, {
+        kind: "edit",
+        line: corrected.basket.lines[4].id,
+        quantity: 3,
+        version: corrected.version,
+      });
+      assert.deepEqual(more.basket.lines[4].memberIds, [1, 3]);
+      assert.equal(more.review, undefined);
+      assert.equal(split(more.basket).total, 6679);
+      await chat(
+        2,
+        "Everything is common except bread and eggs for Nabhi and Fenil 42",
+      );
+      assert.deepEqual((await shopping(a)).basket.lines[3].memberIds, [1, 3]);
+    } finally {
+      await db.query("ROLLBACK");
+      await db.query("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+      await db.end();
+    }
+  },
+);
+
+import { choiceCaption, standaloneTerm } from "../src/lib/graph/productChoices";
+import { formatVerifiedGroceryResponse } from "../src/agents/grocery/utils/formatVerifiedGroceryResponse";
+import { formatCatalogResponse } from "../src/agents/grocery/utils/formatCatalogResponse";
+import { catalogTermNode } from "../src/lib/graph/nodes/CatalogTermNode";
+import { conversationContextStorage } from "../src/lib/memory/conversationContext";
+import type { ConversationContext } from "../src/lib/memory/types";
+import type { State } from "../src/lib/graph/state";
+
+test("card-only display for bread and butter retains unrelated messages and text fallback", () => {
+  const groups = ["bread", "butter"].map((itemHint, itemIndex) => ({
+    itemHint,
+    itemIndex,
+    quantity: 1,
+    products: [{ id: itemIndex + 1, name: itemHint, price_cents: 349 }],
+  }));
+  const raw = formatVerifiedGroceryResponse(
+    groups.map((g) => ({ ...g, status: "awaiting_selection" as const })),
+  );
+  assert.equal(choiceCaption(raw, groups), "");
+  assert.equal(choiceCaption(raw, []), raw);
+  const mixed = raw + "\n\nAdded milk.";
+  assert.equal(choiceCaption(mixed, groups), "Added milk.");
+  assert.match(choiceCaption(mixed, [groups[0]]), /Which butter/);
+  const catalog = formatCatalogResponse(
+    groups.map((g) => ({ ...g, status: "success" as const })),
+  );
+  assert.equal(choiceCaption(catalog, groups), "");
+});
+test("standalone bread returns choices scoped to the requester without cart writes", async (t) => {
+  for (const text of [
+    "hi",
+    "the first one",
+    "second",
+    "guys should we buy bread?",
+    "checkout",
+    "remove bread",
+  ])
+    assert.equal(standaloneTerm(text), null);
+  const search = t.mock.method(
+    pool,
+    "query",
+    async (sql: string, args: string[]) => {
+      assert.match(sql, /SELECT .* FROM public.products/);
+      assert.deepEqual(args, ["bread"]);
+      return {
+        rows: [{ id: 1, name: "Classic White Bread", price_cents: 349 }],
+      };
+    },
+  );
+  const result = await conversationContextStorage.run(
+    { currentMessageId: 51 } as ConversationContext,
+    () =>
+      catalogTermNode({
+        message: " Bread! ",
+        senderId: "2",
+        groupId: 4,
+      } as State),
+  );
+  assert.equal(search.mock.callCount(), 1);
+  assert.equal(result.pendingOptions?.[0].requestedByUserId, 2);
+  assert.equal(result.pendingOptions?.[0].groupId, 4);
+  assert.equal(result.pendingOptions?.[0].sourceMessageId, 51);
+  assert.equal(choiceCaption(result.lastResponse!, result.pendingOptions), "");
+});
+
+import {
+  parseAdd,
+  learnedPick,
+  clearCartRequest,
+  cookingQuestion,
+  placeOrder,
+} from "../src/services/shopping-intent";
+import { shoppingCommandNode } from "../src/lib/graph/nodes/ShoppingCommandNode";
+const people = ["Fenil Shah", "Jainam", "Priya", "Amar"].map((name, i) => ({
+  id: i + 1,
+  name,
+}));
+test("Common, personal and selected people parse independently of the payer", () => {
+  for (const message of [
+    "add milk as common",
+    "common milk",
+    "Nomi, add common milk.",
+    "add milk for everyone",
+  ]) {
+    assert.equal(parseAdd(message, people, 3)?.shared, true);
+  }
+  assert.deepEqual(parseAdd("add two eggs for Fenil and Jainam", people, 3), {
+    items: [{ itemHint: "eggs", quantity: 2 }],
+    memberIds: [1, 2],
+    shared: true,
+  });
+  assert.equal(parseAdd("add milk", people, 1)?.shared, undefined);
+  assert.ok(
+    parseAdd(
+      "add eggs for Fenil",
+      people.concat({ id: 6, name: "Fenil Kumar" }),
+      1,
+    )?.error,
+  );
+  assert.ok(parseAdd("add eggs for Unknown", people, 1)?.error);
+});
+test("four members, two eat eggs, everyone shares milk, payer owes only their own portion", () => {
+  const basket = {
+    cartId: 1,
+    members: people,
+    lines: [
+      {
+        ...b.lines[0],
+        owner: 3,
+        quantity: 1,
+        shared: true,
+        unit: 401,
+        memberIds: [2, 1],
+      },
+      { ...b.lines[0], owner: 3, shared: true, unit: 400, quantity: 1 },
+    ],
+  };
+  assert.deepEqual(
+    split(basket).shares.map((s) => s.cents),
+    [301, 300, 100, 100],
+  );
+  assert.equal(
+    split(basket, 17).shares.reduce((n, s) => n + s.cents, 0),
+    818,
+  );
+  for (const memberIds of [[1, 9], [1, 1], []])
+    assert.throws(() =>
+      split({ ...basket, lines: [{ ...basket.lines[0], memberIds }] }),
+    );
+});
+test("personal repeat, group consensus and explicit disagreement", () => {
+  const a = { user_id: 1, product_id: 6 },
+    other = { user_id: 2, product_id: 6 },
+    alt = { user_id: 3, product_id: 8 };
+  assert.equal(learnedPick([a], 1), undefined);
+  assert.equal(learnedPick([a, a], 1), 6);
+  assert.equal(learnedPick([a, a, a], 2), undefined);
+  assert.equal(learnedPick([a, other, a], 3), 6);
+  assert.equal(learnedPick([a, other, a, alt], 3), undefined);
+  assert.equal(learnedPick([a, other, a, alt, alt], 3), 8);
+  assert.equal(learnedPick([a, other, a, alt, alt], 3, true), 6);
+});
+test("only an explicit order command authorizes placement", () => {
+  for (const command of [
+    "place order",
+    "Nomi, place the order!",
+    "please place our order now",
+    "confirm order",
+  ])
+    assert.ok(placeOrder(command));
+  for (const text of [
+    "don't place order",
+    "place order?",
+    "if ready place order",
+    "can I place order",
+    "add milk and place order",
+    "pay",
+    "we should place order",
+  ])
+    assert.equal(placeOrder(text), false);
+});
+test("add milk discards stale options and returns only the new milk cards with photos", async (t) => {
+  t.mock.method(pool, "query", async (sql: string, values: unknown[]) => {
+    if (sql.includes("nomi_product_picks")) return { rows: [] };
+    assert.equal(values[0], "milk");
+    return {
+      rows: [1, 2].map((id) => ({
+        id,
+        name: "Milk " + id,
+        price_cents: 300,
+        image_url: "/api/product-image/" + id,
+      })),
+    };
+  });
+  const result = await conversationContextStorage.run(
+    {
+      currentUser: { id: 1 },
+      currentMessageId: 92,
+      group: { id: 4, members: people },
+      userMemories: [],
+    } as unknown as ConversationContext,
+    () =>
+      shoppingCommandNode({
+        message: "add milk",
+        groupId: 4,
+        senderId: "1",
+        pendingOptions: [{ itemHint: "fresh cream" }],
+      } as State),
+  );
+  assert.deepEqual(
+    result.pendingOptions?.map((o) => o.itemHint),
+    ["milk"],
+  );
+  assert.equal(result.pendingOptions?.[0].sourceMessageId, 92);
+  assert.equal(
+    result.pendingOptions?.[0].products[0].image_url,
+    "/api/product-image/1",
+  );
+  assert.doesNotMatch(result.lastResponse!, /cream|rice|dahi/);
+});
+import { browseTerm } from "../src/services/shopping-intent";
+test("browse overrides learning without intercepting cart or order questions", () => {
+  assert.equal(browseTerm("show milk options"), "milk");
+  assert.equal(browseTerm("Nomi, browse whole milk"), "whole milk");
+  assert.equal(browseTerm("show my cart"), null);
+  assert.equal(browseTerm("show orders"), null);
+});
+test("photo manifest has distinct catalog keys and HTTPS links", async () => {
+  const photos = JSON.parse(await readFile("data/product-photos.json", "utf8"));
+  const keys = new Set();
+  for (const photo of photos) {
+    assert.equal(new URL(photo.image_url).protocol, "https:");
+    keys.add(JSON.stringify([photo.brand, photo.name, photo.pack_size]));
+  }
+  assert.ok(keys.size > 40);
+  assert.equal(keys.size, photos.length);
+});
+test("replayed product choice fails before writing another cart line", async (t) => {
+  const statements: string[] = [];
+  t.mock.method(pool, "connect", async () => ({
+    release() {},
+    async query(sql: string) {
+      statements.push(sql);
+      if (sql.includes("JOIN public.users")) return { rows: people };
+      if (sql.includes("FROM public.messages"))
+        return {
+          rows: [
+            {
+              suggestions: [
+                {
+                  itemIndex: 0,
+                  sourceMessageId: 9,
+                  groupId: 4,
+                  requestedByUserId: 1,
+                  itemHint: "milk",
+                  quantity: 1,
+                  expiresAt: new Date(Date.now() + 30000).toISOString(),
+                  products: [{ id: 1, price_cents: 250 }],
+                },
+              ],
+            },
+          ],
+        };
+      if (sql.includes("FROM public.products"))
+        return { rowCount: 1, rows: [{ name: "Milk" }] };
+      if (sql.includes("INSERT INTO public.nomi_product_picks"))
+        return { rowCount: 0 };
+      return { rows: [] };
+    },
+  }));
+  await assert.rejects(
+    shopping(
+      { groupId: 4, userId: 1 },
+      {
+        kind: "add",
+        product: 1,
+        unit: 250,
+        quantity: 1,
+        choice: { message: 9, index: 0 },
+      },
+    ),
+    /Already selected/,
+  );
+  assert.ok(
+    !statements.some((sql) => sql.includes("INSERT INTO public.cart_items")),
+  );
+  assert.equal(statements.at(-1), "ROLLBACK");
+});
+
+import { orderShares } from "../src/services/share-card";
+import { transition } from "../src/agents/payment/PaymentAgent";
+import { checkoutNode } from "../src/lib/graph/nodes/CheckoutNode";
+import {
+  reconcile,
+  signedPayload,
+  matchesSession,
+} from "../src/agents/payment/stripe";
+import { createHmac } from "node:crypto";
+import { checkoutCommand } from "../src/services/shopping-intent";
+test("human language routes review, explicit payer consent, and expense replay", () => {
+  for (const message of [
+    "Nomi, place the order",
+    "place order",
+    "confirm order",
+  ])
+    assert.equal(checkoutCommand(message)?.kind, "review");
+  for (const message of [
+    "I'll pay",
+    "I will make payment",
+    "I’ll make the payment",
+  ])
+    assert.equal(checkoutCommand(message)?.kind, "claim");
+  for (const message of [
+    "Jainam will pay",
+    "I'll pay if I can",
+    "should I pay?",
+    "don't place order",
+    "please charge my card",
+  ])
+    assert.equal(checkoutCommand(message), null);
+  assert.deepEqual(
+    checkoutCommand("Nomi, please add split for the order #1042"),
+    { kind: "split", order: 1042 },
+  );
+  assert.equal(checkoutCommand("add expense for last order")?.kind, "split");
+});
+test("review, payer and approval are distinct, stale versions and replays rejected", () => {
+  const review = transition(undefined, "review", 1, "v")!;
+  assert.throws(() => transition(review, "continue", 2, "v", review.token));
+  assert.throws(() => transition(review, "checkout", 1, "v", review.token));
+  const waiting = transition(review, "continue", 1, "v", review.token)!;
+  const ready = transition(waiting, "claim", 2, "v", waiting.token)!;
+  assert.equal(ready.initiator, 1);
+  assert.equal(ready.payer, 2);
+  assert.throws(() => transition(ready, "claim", 3, "v", ready.token));
+  assert.throws(() => transition(ready, "checkout", 1, "v", ready.token));
+  assert.throws(() => transition(ready, "checkout", 2, "v2", ready.token));
+  assert.throws(() => transition(ready, "checkout", 2, "v", waiting.token));
+  assert.equal(
+    transition(ready, "release", 2, "v", ready.token)?.phase,
+    "payer",
+  );
+  assert.equal(transition(ready, "checkout", 2, "v", ready.token), undefined);
+  assert.throws(() => transition(undefined, "checkout", 2, "v", ready.token));
+  assert.equal(
+    actionSchema.safeParse({ kind: "checkout", version: fingerprint(b) })
+      .success,
+    false,
+  );
+});
+test("Jainam pays 59.99 with 40 common and 19.99 personal", () => {
+  const basket = {
+    cartId: 5,
+    members: ["Fenil", "Jainam", "Rahul", "Meet"].map((name, i) => ({
+      name,
+      id: i + 1,
+    })),
+    lines: [
+      { ...b.lines[0], quantity: 1, unit: 4000, shared: true, owner: 1 },
+      { ...b.lines[0], quantity: 1, unit: 1999, shared: false, owner: 3 },
+    ],
+  };
+  const order = {
+    ...paid,
+    basket,
+    fee: 0,
+    payer: 2,
+    orderedBy: 1,
+    received: [],
+  };
+  assert.deepEqual(
+    outstanding(order).map((m) => m.cents),
+    [1000, 2999, 1000],
+  );
+  assert.equal(
+    balances([order], 2).reduce((n, m) => n + m.cents, 0),
+    4999,
+  );
+  const card = orderShares(order);
+  assert.equal(card.payer.name, "Jainam");
+  assert.equal(card.outstanding.find((m) => m.name === "Rahul")?.cents, 2999);
+  assert.equal(
+    card.outstanding.some((m) => m.name === "Jainam"),
+    false,
+  );
+});
+test("Stripe test events require a fresh signature and matching order amount and identity", () => {
+  const body = '{"type":"checkout.session.completed"}';
+  const signature = createHmac("sha256", "secret")
+    .update("123." + body)
+    .digest("hex");
+  const header = "t=123,v1=" + signature;
+  assert.ok(signedPayload(body, header, "secret", 123000));
+  assert.ok(!signedPayload(body + " ", header, "secret", 123000));
+  assert.ok(!signedPayload(body, header, "secret", 425000));
+  const o = {
+    ...paid,
+    group_id: 1,
+    payment_attempt: "token",
+    stripe_session: "cs_test_123",
+    mode: "stripe_test" as const,
+  };
+  const s = {
+    id: "cs_test_123",
+    livemode: false,
+    currency: "usd",
+    status: "complete",
+    payment_status: "paid",
+    mode: "payment",
+    metadata: { attempt: "token" },
+    amount_total: split(o.basket, o.fee).total,
+  } as const;
+  assert.ok(matchesSession(o, s));
+  assert.ok(!matchesSession(o, { ...s, amount_total: 0 }));
+  assert.ok(!matchesSession(o, { ...s, id: "cs_test_other" }));
+});
+test("repayment reports never imply confirmation and split edits are scoped", () => {
+  assert.deepEqual(checkoutCommand("I paid Jainam $10.45 for order #123"), {
+    kind: "report",
+    payee: "jainam",
+    cents: 1045,
+    order: 123,
+  });
+  assert.deepEqual(checkoutCommand("I sent Fenil $10"), {
+    kind: "report",
+    payee: "fenil",
+    cents: 1000,
+    order: undefined,
+  });
+  assert.deepEqual(checkoutCommand("Make bread personal"), {
+    kind: "sharing",
+    term: "bread",
+    shared: false,
+  });
+  assert.equal(checkoutCommand("yes"), null);
+});
+
+test("test checkout cannot create a real household balance", () => {
+  assert.deepEqual(balances([{ ...paid, mode: "stripe_test" }], 2), []);
+});
+
+import {
+  expenseOverview,
+  groupExpenses,
+  summarizeExpenses,
+} from "../src/services/expense-overview";
+
+test("People nets opposite obligations across groups, retains settled members and includes no items", () => {
+  const members = [
+    { id: 1, name: "Fenil" },
+    { id: 2, name: "Jainam" },
+    { id: 3, name: "Jainam" },
+  ];
+  const receipt = {
+    id: 1,
+    payer: 1,
+    fee: 0,
+    received: [],
+    shares: [{ id: 2, cents: 1200 }],
+  };
+  const summary = summarizeExpenses(
+    [
+      {
+        id: 1,
+        name: "Home",
+        members,
+        expenses: [receipt, { ...receipt, id: 2, received: [2] }],
+      },
+      {
+        id: 2,
+        name: "BirthdayParty",
+        members: members.slice(0, 2),
+        expenses: [
+          { ...receipt, id: 3, payer: 2, shares: [{ id: 1, cents: 500 }] },
+        ],
+      },
+    ],
+    1,
+  );
+  assert.deepEqual(
+    summary.people.map((p) => [p.id, p.cents]),
+    [
+      [2, 700],
+      [3, 0],
+    ],
+  );
+  assert.deepEqual(
+    summary.people[0].groups.map((g) => g.cents),
+    [1200, -500],
+  );
+  assert.equal(summary.groups[0].total, 2400);
+  assert.doesNotMatch(JSON.stringify(summary), /basket|lines|shares|products/);
+});
+
+test(
+  "Postgres expense overview and itemized group access follow current memberships",
+  { skip: !process.env.NOMI_TEST_DATABASE_URL },
+  async (t) => {
+    const db = new pg.Client({
+      connectionString: process.env.NOMI_TEST_DATABASE_URL,
+    });
+    await db.connect();
+    const schema = "expenses_" + randomUUID().replaceAll("-", "");
+    const query = (sql: string, params?: unknown[]) =>
+      db.query(sql.replaceAll("public.", schema + "."), params);
+    try {
+      await db.query("CREATE SCHEMA " + schema);
+      await db.query("SET search_path TO " + schema);
+      await db.query(`CREATE TABLE users(id integer PRIMARY KEY,name text);
+ CREATE TABLE household_groups(id integer PRIMARY KEY,name text,is_default boolean);
+ CREATE TABLE household_group_members(group_id integer,user_id integer);
+ CREATE TABLE products(id integer PRIMARY KEY,image_url text);
+ INSERT INTO users VALUES (1,'Fenil'),(2,'Jainam'),(3,'Meet'),(4,'Outside');
+ INSERT INTO household_groups VALUES(1,'Home',true),(2,'BirthdayParty',false),(3,'Other',false),(4,'Empty',false);
+ INSERT INTO household_group_members VALUES(1,1),(1,2),(1,3),(2,1),(2,2),(3,2),(3,4),(4,1);`);
+      await query(await readFile("scripts/shopping.sql", "utf8"));
+      t.mock.method(pool, "query", query);
+      const add = async (
+        id: number,
+        group: number,
+        payer: number,
+        owner: number,
+        amount: number,
+        status = "paid",
+        mode = "external",
+      ) => {
+        const basket = {
+          cartId: id,
+          members: [
+            { id: 1, name: "Fenil" },
+            { id: 2, name: "Jainam" },
+          ],
+          lines: [
+            {
+              id,
+              productId: id,
+              name: "Secret product " + id,
+              owner,
+              quantity: 1,
+              unit: 9999,
+              actualCents: amount,
+              shared: false,
+            },
+          ],
+        };
+        await db.query(
+          "INSERT INTO nomi_orders(id,group_id,payer_id,cart_id,basket,receipt,status,payment_mode) VALUES($1,$2,$3,$1,$4,$4,$5,$6)",
+          [id, group, payer, basket, status, mode],
+        );
+      };
+      await add(1, 1, 1, 2, 1200);
+      await add(2, 2, 2, 1, 500);
+      await add(7, 2, 2, 1, 9000); // Payment without approval
+      await add(3, 3, 2, 4, 1500);
+      await add(4, 2, 2, 1, 9900, "cancelled");
+      await add(5, 2, 2, 1, 9900, "placed");
+      await add(6, 2, 2, 1, 9900, "paid", "stripe_test");
+      await db.query(
+        "INSERT INTO nomi_expense_shares VALUES (1,1,0),(1,2,1200),(2,1,500),(2,2,0)",
+      );
+      const summary = await expenseOverview(1);
+      assert.deepEqual(
+        summary.groups.map((g) => [g.name, g.count, g.total]),
+        [
+          ["Home", 1, 1200],
+          ["BirthdayParty", 1, 500],
+          ["Empty", 0, 0],
+        ],
+      );
+      assert.deepEqual(
+        summary.people.map((p) => [p.name, p.cents]),
+        [
+          ["Jainam", 700],
+          ["Meet", 0],
+        ],
+      );
+      assert.doesNotMatch(
+        JSON.stringify(summary),
+        /Secret product|Outside|Other/,
+      );
+      assert.equal(await groupExpenses(1, 3), null);
+      const party = await groupExpenses(1, 2);
+      assert.equal(party?.orders.length, 1);
+      assert.equal(party?.orders[0].basket.lines[0].name, "Secret product 2");
+      await db.query(
+        "INSERT INTO nomi_repayments(order_id,member_id,cents) VALUES(1,2,1200)",
+      );
+      assert.equal((await expenseOverview(1)).people[0].cents, -500);
+      await db.query(
+        "DELETE FROM household_group_members WHERE user_id=1 AND group_id=2",
+      );
+      assert.equal(await groupExpenses(1, 2), null);
+      assert.equal((await expenseOverview(1)).people[0].cents, 0);
+    } finally {
+      await db.query("ROLLBACK");
+      await db.query("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+      await db.end();
+    }
+  },
+);
+
+test("multiline Common list keeps quantities and shares every product choice", async (t) => {
+  const message = `Common:
+
+Pure Irish Butter Kerrygold,
+2 of Mahatma Jasmine Rice
+Ghirardelli Milk Chocolate Squares
+Til Ladoo
+Deep ginger garlic paste`;
+  t.mock.method(pool, "query", async (sql: string) => ({
+    rows: sql.includes("nomi_product_picks") ? [] : [{ id: 1 }, { id: 2 }],
+  }));
+  const result = await conversationContextStorage.run(
+    {
+      currentMessageId: 1,
+      currentUser: { id: 1 },
+      group: { id: 1, members: people },
+      userMemories: [],
+    } as unknown as ConversationContext,
+    () => shoppingCommandNode({ message, groupId: 1, senderId: "1" } as State),
+  );
+  assert.deepEqual(
+    result.pendingOptions?.map((o) => [o.itemHint, o.quantity, o.shared]),
+    [
+      ["pure irish butter kerrygold", 1, true],
+      ["mahatma jasmine rice", 2, true],
+      ["ghirardelli milk chocolate squares", 1, true],
+      ["til ladoo", 1, true],
+      ["deep ginger garlic paste", 1, true],
+    ],
+  );
+  assert.deepEqual(
+    parseAdd("Nomi, Common:\n- milk\n• eggs", people, 1)?.items,
+    [
+      { itemHint: "milk", quantity: 1 },
+      { itemHint: "eggs", quantity: 1 },
+    ],
+  );
+});
+test("only explicit whole-cart requests authorize bulk removal", () => {
+  for (const text of [
+    "Clear my whole cart",
+    "Yes please clear everything from cart",
+    "Nomi, empty the group cart",
+    "remove all items from our cart",
+  ])
+    assert.ok(clearCartRequest(text));
+  for (const text of [
+    "yes",
+    "don't clear my cart",
+    "should we clear our cart?",
+    "clear my cart except milk",
+    "remove my items",
+    "clear cart if ready",
+  ])
+    assert.equal(clearCartRequest(text), false);
+});
+test("recipe requests do not become catalog searches", () => {
+  assert.ok(cookingQuestion("Show me a paneer recipe"));
+  assert.equal(browseTerm("Show me a paneer recipe"), null);
+  assert.equal(cookingQuestion("Add milk to the cart for this recipe"), false);
+});
+
+test("follow-up splits stay distinct from orders, additions and questions", () => {
+  assert.deepEqual(
+    checkoutCommand("Nomi, can you split it with Fenil Kadhiwala?"),
+    {
+      kind: "item_split",
+      term: "it",
+      names: "fenil kadhiwala",
+      includeSender: true,
+    },
+  );
+  for (const message of [
+    "Don't split this one with Fenil",
+    "Is this for me and Fenil?",
+    "Add eggs for me and Fenil",
+    "Split the bill with Fenil",
+    "Split this order with Fenil",
+  ]) {
+    assert.notEqual(checkoutCommand(message)?.kind, "item_split");
+  }
+});
+
+test("grocery lists with a trailing split carry the right recipients on each option", async (t) => {
+  t.mock.method(pool, "query", async (_sql: string, args: string[]) => ({
+    rows: [{ id: 1, name: args[0], price_cents: 349 }],
+  }));
+  const ctx = {
+    currentMessageId: 51,
+    currentUser: { id: 2 },
+    group: {
+      id: 4,
+      members: [
+        { id: 1, name: "Nabhi Shah" },
+        { id: 2, name: "Fenil Kadhiwala" },
+        { id: 3, name: "Fenil 42" },
+      ],
+    },
+  } as unknown as ConversationContext;
+  for (const [message, expected] of [
+    ["Nutella ice cream, ketchup", ["nutella ice cream", "ketchup"]],
+    [
+      "Bread\n2 eggs\nEverything is common except eggs for Nabhi and Fenil 42",
+      ["bread", "eggs"],
+    ],
+  ] as const) {
+    const result = await conversationContextStorage.run(ctx, () =>
+      catalogTermNode({ message, senderId: "2", groupId: 4 } as State),
+    );
+    const cards = result.pendingOptions!;
+    assert.deepEqual(
+      cards.map((c) => c.itemHint),
+      expected,
+    );
+    if (expected[1] === "eggs") {
+      assert.equal(cards[1].quantity, 2);
+      assert.ok(cards.every((c) => c.shared));
+      assert.equal(cards[0].memberIds, undefined);
+      assert.deepEqual(cards[1].memberIds, [1, 3]);
+    }
+  }
+});
+test("whole cart split instructions handle either word order without treating questions as updates", () => {
+  for (const input of [
+    "Everything is common except eggs for Nabhi and Fenil 42",
+    "Only eggs are in between Nabhi and Fenil 42, everything else is common okay?",
+    "Nomi everything is for common, just eggs are for Nabhi and Fenil 42.",
+  ]) {
+    assert.deepEqual(checkoutCommand(input), {
+      kind: "cart_split",
+      exceptions: [{ terms: ["eggs"], names: "nabhi and fenil 42" }],
+    });
+  }
+  for (const t of [
+    "Is everything common?",
+    "Don't make everything common",
+    "What if everything is common except eggs?",
+  ])
+    assert.notEqual(checkoutCommand(t)?.kind, "cart_split");
+});

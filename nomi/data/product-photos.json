@@ -1,0 +1,359 @@
+[
+  {
+    "brand": "Wonder",
+    "name": "Classic White Bread",
+    "pack_size": "20 oz loaf",
+    "image_url": "https://i5.walmartimages.com/asr/e9b47a05-ce45-41e0-99a1-6541c0d28426.e927aa7880626777c94505f8ff4937b7.jpeg",
+    "source": "https://www.walmart.com/ip/37858875"
+  },
+  {
+    "brand": "Sara Lee",
+    "name": "Artesano Bread",
+    "pack_size": "20 oz loaf",
+    "image_url": "https://i5.walmartimages.com/seo/Sara-Lee-Artesano-Style-Bread-20-oz_808f1d68-9f05-490b-93bb-a7696f966126.36f74d83fb6879e6131fdb0aa97d822b.jpeg",
+    "source": "https://www.walmart.com/ip/46762679"
+  },
+  {
+    "brand": "Great Value",
+    "name": "White Sandwich Bread",
+    "pack_size": "20 oz loaf",
+    "image_url": "https://i5.walmartimages.com/asr/7e985089-1136-4056-9b99-db50b6945303_1.99ef35e71a7b0e1f93dc1758cc8d7d38.jpeg?odnBg=ffffff&odnHeight=1000&odnWidth=1000",
+    "source": "https://www.walmart.com/ip/10315752"
+  },
+  {
+    "brand": "Nature's Own",
+    "name": "Honey Wheat Bread",
+    "pack_size": "20 oz loaf",
+    "image_url": "https://orderacme.s3.amazonaws.com/ProductImages/00072250037068.Top.jpg",
+    "source": "https://www.acmestores.com/product/00072250037068/natures-own-bread-enriched-honey-wheat"
+  },
+  {
+    "brand": "Horizon",
+    "name": "Organic Whole Milk",
+    "pack_size": "1 gal",
+    "image_url": "https://dsom-imager-prod.shipt.com/012b78c2-b081-78e0-7e0d-679d2108b3cb/2900dafd-4ca0-4b6c-9494-a87f0c258289.jpeg",
+    "source": "https://www.shipt.com/shop/products/012b78c2-b081-78e0-7e0d-679d2108b3cb"
+  },
+  {
+    "brand": "Great Value",
+    "name": "2% Reduced Fat Milk",
+    "pack_size": "1 gal",
+    "image_url": "https://i5.walmartimages.com/seo/Great-Value-2-Reduced-Fat-Milk-Gallon-Refrigerated_22a6459a-13b6-4057-aeae-45e62c69e8f8.47f793426ff66fa6432c948d836704f0.jpeg",
+    "source": "https://www.walmart.com/ip/10450115"
+  },
+  {
+    "brand": "Fairlife",
+    "name": "Ultra-Filtered 2% Milk",
+    "pack_size": "52 oz",
+    "image_url": "https://i5.walmartimages.com/asr/00fe0997-294b-4c11-ba0b-9eccebeedd3d.7fafc64183c2b93b4a7a0088685436d2.jpeg",
+    "source": "https://www.walmart.com/ip/43984343"
+  },
+  {
+    "brand": "Lactaid",
+    "name": "Lactose Free Milk",
+    "pack_size": "1/2 gal",
+    "image_url": "https://i5.samsclubimages.com/asr/36ce4cdd-5913-41bd-a2c8-3be119372a61.4f1a30d08592cdef17c4e478280c31f0.jpeg?odnBg=FFFFFF&odnHeight=640&odnWidth=640",
+    "source": "https://www.samsclub.com/ip/lactaid-lactose-free-whole-milk-64-fl-oz/15258966862"
+  },
+  {
+    "brand": "Silk",
+    "name": "Almond Milk Original",
+    "pack_size": "1/2 gal",
+    "image_url": "https://i5.walmartimages.com/asr/aeb9ca99-39e1-4532-bc67-37cc67d3806a.09b88af15d19ddd0c6e6500d018862bc.jpeg",
+    "source": "https://www.walmart.com/ip/15556050"
+  },
+  {
+    "brand": "Great Value",
+    "name": "Large White Eggs",
+    "pack_size": "12 ct",
+    "image_url": "https://i5.walmartimages.com/asr/a53dac50-f0d2-4333-bffa-8ac13c3450ee.9d16e3cce941a26e0fedd75084cac5d8.jpeg",
+    "source": "https://www.walmart.com/ip/145051970"
+  },
+  {
+    "brand": "Eggland's Best",
+    "name": "Large Eggs",
+    "pack_size": "12 ct",
+    "image_url": "https://i5.walmartimages.com/asr/8f5e21d5-bd1a-4880-926a-7ecfc5006a05.70f3c7a62ba99c221dc2c7fba304aef0.jpeg",
+    "source": "https://www.walmart.com/ip/10324125"
+  },
+  {
+    "brand": "Vital Farms",
+    "name": "Pasture-Raised Eggs",
+    "pack_size": "12 ct",
+    "image_url": "https://i5.walmartimages.com/seo/Vital-Farms-Pasture-Raised-Grade-A-Large-Brown-Eggs-12-Count_b4cd0712-d290-484e-a0d1-895244260b8b.c7bb85de6974126f403b2a212873c9a6.png",
+    "source": "https://www.walmart.com/ip/115864065"
+  },
+  {
+    "brand": "",
+    "name": "Yellow Onions",
+    "pack_size": "3 lb bag",
+    "image_url": "https://storage.googleapis.com/images-prs-prd-c7e7986.prs.prd.v8.commerce.mi9cloud.com/product-images/zoom/00041190076413_1",
+    "source": "https://www.shoprite.com/product/bowl-%26-basket-yellow-onions-3-lb-00041190076413"
+  },
+  {
+    "brand": "",
+    "name": "Red Onions",
+    "pack_size": "2 lb bag",
+    "image_url": "https://images.cdn.shoprite.com/detail/00041190076420_597",
+    "source": "https://www.shoprite.com/product/bowl-%26-basket-red-onions-2-lb-id-00041190076420"
+  },
+  {
+    "brand": "",
+    "name": "Sweet Vidalia Onions",
+    "pack_size": "2 lb bag",
+    "image_url": "https://www.kroger.com/product/images/xlarge/front/0001111060155",
+    "source": "https://www.kroger.com/p/simple-truth-organic-vidalia-onions-bag/0001111060155"
+  },
+  {
+    "brand": "Hershey's",
+    "name": "Milk Chocolate Bar",
+    "pack_size": "1.55 oz",
+    "image_url": "https://s7d2.scene7.com/is/image/hersheysassets/0_34000_00240_5_701_24000_097_Item_Front?fmt=png-alpha&hei=1500",
+    "source": "https://www.hersheyland.com/products/hersheys-milk-chocolate-candy-bar-1-55-oz.html"
+  },
+  {
+    "brand": "Lindt",
+    "name": "Excellence Dark Chocolate 70%",
+    "pack_size": "3.5 oz",
+    "image_url": "https://images.heb.com/is/image/HEBGrocery/000117796-1",
+    "source": "https://www.heb.com/product-detail/lindt-excellence-70-cocoa-dark-chocolate-bar/117796"
+  },
+  {
+    "brand": "Ghirardelli",
+    "name": "Milk Chocolate Squares",
+    "pack_size": "6.4 oz bag",
+    "image_url": "https://i5.walmartimages.com/seo/GHIRARDELLI-Premium-Milk-Chocolate-Squares-7-1-oz-Bag_c81bc5c1-ecc8-4502-9aa5-2ee1160d81a5.f39f0cb60c696eee0bcc6c435a486a4c.png",
+    "source": "https://foodisgood.com/product/ghirardelli-premium-milk-chocolate-squares/"
+  },
+  {
+    "brand": "Kit Kat",
+    "name": "Chocolate Wafer Bar",
+    "pack_size": "1.5 oz",
+    "image_url": "https://s7d2.scene7.com/is/image/hersheysassets/0_34000_00246_7_701_24600_070_Item_Front?fmt=png-alpha&hei=1500",
+    "source": "https://www.hersheyland.com/kit-kat"
+  },
+  {
+    "brand": "Great Value",
+    "name": "Long Grain White Rice",
+    "pack_size": "5 lb bag",
+    "image_url": "https://locatelonline.com/cdn/shop/files/Great-Value-Long-Grain-Enriched-Rice-5-lbs_1da28e14-0b14-46ef-87df-5821cf6b8370.452d1d949fa41fc6bfeb84e80b7371ac.jpg?v=1705328664",
+    "source": "https://www.locatelonline.com/products/great-value-long-grain-rice-5-lbs"
+  },
+  {
+    "brand": "Tilda",
+    "name": "Basmati Rice",
+    "pack_size": "10 lb bag",
+    "image_url": "https://ourbasket.com/cdn/shop/files/Untitleddesign_96.png?v=1738163677",
+    "source": "https://ourbasket.com/products/long-grain-basmati-rice-10-lb-tilda"
+  },
+  {
+    "brand": "Mahatma",
+    "name": "Jasmine Rice",
+    "pack_size": "5 lb bag",
+    "image_url": "https://i5.walmartimages.com/seo/Mahatma-Jasmine-Thai-Fragrant-Long-Grain-Rice-Gluten-Free-80-oz-5-lbs-2-27kg_b5ae3773-adda-44fb-b4d7-86c500995c3a.f6e0dad007dba35b4419cf89ddc9bda7.jpeg",
+    "source": "https://www.walmart.com/ip/14940616"
+  },
+  {
+    "brand": "",
+    "name": "Boneless Skinless Chicken Breast",
+    "pack_size": "2 lb",
+    "image_url": "https://www.instacart.com/assets/domains/product-image/file/large_336fca3c-9073-47ea-8079-68a0eeb46199.jpg",
+    "source": "https://www.instacart.com/products/320724-tyson-frozen-uncooked-tyson-boneless-skinless-chicken-breasts-2-lb-frozen-32-oz?retailerSlug=family-dollar"
+  },
+  {
+    "brand": "Perdue",
+    "name": "Whole Chicken",
+    "pack_size": "~4 lb",
+    "image_url": "https://www.perduefarms.com/dw/image/v2/BDQM_PRD/on/demandware.static/-/Sites-masterCatalog_perdue/default/dw3f1869e5/images/product-images/60357_perdue_nae_whole_chicken_with_giblets_and_necks_for_ecommerce_pkfv.png?sh=1000&sw=1000",
+    "source": "https://www.perduefarms.com/en-US/bulk-perdue-whole-chickens-value-pack/B-BLKWLE-B.html"
+  },
+  {
+    "brand": "",
+    "name": "Chicken Thighs",
+    "pack_size": "2 lb",
+    "image_url": "https://storage.googleapis.com/images-prs-prd-c7e7986.prs.prd.v8.commerce.mi9cloud.com/product-images/zoom/00251873000004_1",
+    "source": "https://www.shoprite.com/product/bowl-%26-basket-fresh-chicken-thighs-value-size-id-00251873000004"
+  },
+  {
+    "brand": "",
+    "name": "Bananas",
+    "pack_size": "per lb",
+    "image_url": "https://gdx-assets.costco.com/adobe/assets/urn%3Aaaid%3Aaem%3A6aea6f03-9097-460f-b2a5-70255a9a8633/as/30669__1.avif?fit=contain&height=727&width=727",
+    "source": "https://www.costcobusinessdelivery.com/p/-/bananas-3-lbs/10180974"
+  },
+  {
+    "brand": "",
+    "name": "Gala Apples",
+    "pack_size": "3 lb bag",
+    "image_url": "https://i5.walmartimages.com/asr/e97d7a3f-ed34-4801-aafd-a7008550d36b_2.876fc609cfa3a382b2c033a63d49c14b.jpeg",
+    "source": "https://www.walmart.com/ip/44390958"
+  },
+  {
+    "brand": "",
+    "name": "Strawberries",
+    "pack_size": "1 lb",
+    "image_url": "https://img08.weeecdn.net/product/image/194/777/50117221B89EDB28.png%21c750x0_q80_t1.auto",
+    "source": "https://www.sayweee.com/zh/product/Driscoll-s-Strawberry/94833"
+  },
+  {
+    "brand": "Land O'Lakes",
+    "name": "Salted Butter",
+    "pack_size": "1 lb",
+    "image_url": "https://cdn.hy-vee.com/products/00034500151368/CL/a4f3a30c-d498-45a4-987f-67ef074b3134_large.png",
+    "source": "https://www.hy-vee.com/aisles-online/p/8409/land-o-lakes-salted-butter-sticks"
+  },
+  {
+    "brand": "Kerrygold",
+    "name": "Pure Irish Butter",
+    "pack_size": "8 oz",
+    "image_url": "https://www.instacart.com/image-server/1864x1864/www.instacart.com/assets/domains/product-image/file/large_14198579-a720-4749-88b0-3c1d43f5af61.png",
+    "source": "https://www.instacart.com/products/18427731-kerrygold-grass-fed-pure-irish-salted-butter-foil-wi-8-oz"
+  },
+  {
+    "brand": "Kraft",
+    "name": "Shredded Mozzarella",
+    "pack_size": "8 oz",
+    "image_url": "https://i5.walmartimages.com/asr/e1c14387-ce07-4216-a70b-e6737cd439ba.90d56b8308ddb04a00175701bfbdc00a.jpeg",
+    "source": "https://www.walmart.com/ip/Kraft-Mozzarella-Shredded-Cheese-8-oz-Bag/47041166"
+  },
+  {
+    "brand": "Tillamook",
+    "name": "Sharp Cheddar Block",
+    "pack_size": "8 oz",
+    "image_url": "https://images.heb.com/is/image/HEBGrocery/000492374-1?fit=constrain&hei=1400&jpegSize=150&qlt=75",
+    "source": "https://www.heb.com/product-detail/tillamook-sharp-cheddar-cheese/492374"
+  },
+  {
+    "brand": "Barilla",
+    "name": "Spaghetti",
+    "pack_size": "1 lb",
+    "image_url": "https://i5.walmartimages.com/seo/Pack-Of-2-Barilla-Spaghetti-Pasta-16-oz-Packaging-May-Vary_43cd93c3-d853-4d46-af7d-589e6eead517.db06afbd0d8ea708c476dc5de12cdce9.jpeg",
+    "source": "https://www.walmart.com/ip/16546567615"
+  },
+  {
+    "brand": "Great Value",
+    "name": "Penne Pasta",
+    "pack_size": "1 lb",
+    "image_url": "https://i5.walmartimages.com/asr/878b325d-0cac-4f9d-bd04-60753a6aed4c_2.155a1912e7eb49726cf035e6fdbeb3a6.jpeg?odnBg=ffffff&odnHeight=1000&odnWidth=1000",
+    "source": "https://www.walmart.com/ip/10534084"
+  },
+  {
+    "brand": "Folgers",
+    "name": "Classic Roast Ground Coffee",
+    "pack_size": "30.5 oz",
+    "image_url": "https://i5.walmartimages.com/asr/38803f6d-daf7-40d4-9b90-b9b073f771dd_1.6eb368bfc1cd917d424c6be79df03ed2.jpeg",
+    "source": "https://www.walmart.com/ip/45796273"
+  },
+  {
+    "brand": "Starbucks",
+    "name": "Pike Place Ground Coffee",
+    "pack_size": "12 oz",
+    "image_url": "https://images.heb.com/is/image/HEBGrocery/001299156",
+    "source": "https://www.heb.com/product-detail/starbucks-pike-place-roast-medium-roast-ground-coffee/1299156"
+  },
+  {
+    "brand": "Kellogg's",
+    "name": "Frosted Flakes",
+    "pack_size": "13.5 oz",
+    "image_url": "https://s7d9.scene7.com/is/image/dollargeneral/dg-00834809-1",
+    "source": "https://www.dollargeneral.com/p/kellogg-s-frosted-flakes-breakfast-cereal-13-5-oz/38000199042"
+  },
+  {
+    "brand": "Quaker",
+    "name": "Old Fashioned Oats",
+    "pack_size": "18 oz",
+    "image_url": "https://millvalleymarket.com/cdn/shop/files/c4971a06-9c56-45fa-aa48-e0944b618272.jpg?v=1748574895&width=1946",
+    "source": "https://millvalleymarket.com/products/quaker-old-fashioned-oats-18-oz"
+  },
+  {
+    "brand": "Charmin",
+    "name": "Ultra Soft Toilet Paper",
+    "pack_size": "12 rolls",
+    "image_url": "https://www.cvs.com/bizcontent/merchandising/productimages/high_res/3700079546.jpg",
+    "source": "https://www.cvs.com/shop/charmin-ultra-soft-toilet-paper-12-mega-rolls-prodid-266289?skuId=266289"
+  },
+  {
+    "brand": "Bounty",
+    "name": "Paper Towels",
+    "pack_size": "6 rolls",
+    "image_url": "https://i5.walmartimages.com/asr/5663a783-40e6-49fd-9e05-e6e123f17ce9.c4cce14c491307c5c6af4f3aee3a3b9d.jpeg?odnBg=FFFFFF&odnHeight=768&odnWidth=768",
+    "source": "https://www.walmart.com/ip/14580319069"
+  },
+  {
+    "brand": "Amul",
+    "name": "Masti Dahi",
+    "pack_size": "",
+    "image_url": "https://image.cdn.shpy.in/411647/mast-1770957653011.jpeg?format=webp&width=1200",
+    "source": "https://www.cyffro.com/products/amul-masti-dahi-400g"
+  },
+  {
+    "brand": "Deep",
+    "name": "Dahi",
+    "pack_size": "",
+    "image_url": "https://www.instacart.com/image-server/1200x1200/www.instacart.com/assets/domains/product-image/file/large_b9be6095-b0fd-4501-b809-5dc5433134c4.jpg",
+    "source": "https://www.instacart.com/products/2635836-deep-indian-kitchen-dahi-homestyle-whole-milk-yogurt-2-27-kg"
+  },
+  {
+    "brand": "Desi Natural",
+    "name": "Dahi",
+    "pack_size": "",
+    "image_url": "https://www.instacart.com/image-server/1398x1398/www.instacart.com/assets/domains/product-image/file/large_057a8766-c7c0-43d9-94fe-da3aa80a43d5.png",
+    "source": "https://www.instacart.com/products/2870053-desi-natural-dahi-whole-milk-yougurt-2-lb"
+  },
+  {
+    "brand": "Gopi",
+    "name": "Paneer",
+    "pack_size": "14 oz",
+    "image_url": "https://cdn.powered-by-nitrosell.com/product_images/31/7510/large-gopi-paneer-cheese-14-oz-15.png",
+    "source": "https://westheimer.phoeniciafoods.com/gopi-paneer-cheese-14oz-796252700149-35150/"
+  },
+  {
+    "brand": "Aashirvaad",
+    "name": "Atta",
+    "pack_size": "20 lb",
+    "image_url": "https://www.quicklly.com/upload_images/product/1774639767-aashirvaad-whole-wheat-atta.png",
+    "source": "https://www.quicklly.com/grocery-store/aashirwaad-atta/186228"
+  },
+  {
+    "brand": "Aashirvaad",
+    "name": "Atta",
+    "pack_size": "10 lb",
+    "image_url": "https://www.zifiti.com/images/itemImgOrig/5890/5890_2260324.png",
+    "source": "https://www.zifiti.com/detail/aashirvaad-whole-wheat-atta-flour/971959?srsltid=AfmBOoqL4jcu_7sz8Lb-fOa5E6s8lcvc_IrA634hC7erS1HAt_f_kGEV"
+  },
+  {
+    "brand": "Amul",
+    "name": "Ghee",
+    "pack_size": "16 oz tin",
+    "image_url": "https://www.instacart.com/image-server/1200x1200/www.instacart.com/assets/domains/product-image/file/large_2341a9f6-59bb-4c63-873f-ee06961ad197.jpg",
+    "source": "https://www.instacart.com/products/19763005-amul-pure-ghee-clarified-water-buffalo-cow-milk-fat-16-oz"
+  },
+  {
+    "brand": "Deep",
+    "name": "Toor Dal",
+    "pack_size": "4 lb",
+    "image_url": "https://www.instacart.com/image-server/1864x1864/www.instacart.com/assets/domains/product-image/file/large_15b372b3-cf72-4c5c-964a-7bb319064fcd.jpg",
+    "source": "https://www.instacart.com/products/17738221-deep-dal-toor-dry-4-lb"
+  },
+  {
+    "brand": "Swad",
+    "name": "Toor Dal",
+    "pack_size": "2 lb",
+    "image_url": "https://gandhifood.com/cdn/shop/files/106_2358179.jpg?v=1682694901",
+    "source": "https://gandhifood.com/products/swad-toor-dal-unoily-2lbs"
+  },
+  {
+    "brand": "Royal",
+    "name": "Basmati Rice",
+    "pack_size": "10 lb bag",
+    "image_url": "https://cdnimg.webstaurantstore.com/images/products/large/573734/2082111.jpg",
+    "source": "https://www.webstaurantstore.com/royal-basmati-rice-10-lb/112BASMATR10.html"
+  },
+  {
+    "brand": "Royal",
+    "name": "Basmati Rice",
+    "pack_size": "20 lb",
+    "image_url": "https://gdx-assets.costco.com/adobe/assets/urn%3Aaaid%3Aaem%3Ab959d2a6-ac90-407d-a6f8-414f26ecdd16/as/100315872-847__1.avif?canvas=727%2C727&fit=bounds&height=727&width=727",
+    "source": "https://www.costco.com/p/-/royal-basmati-rice-20-lbs/100315872"
+  }
+]

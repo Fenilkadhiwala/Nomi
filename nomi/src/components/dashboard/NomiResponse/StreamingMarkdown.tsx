@@ -10,6 +10,7 @@ import styles from "./NomiResponse.module.css";
 interface StreamingMarkdownProps {
   content: string;
   streaming: boolean;
+  animate?: boolean;
   onUpdate?: () => void;
   onComplete?: () => void;
 }
@@ -17,73 +18,51 @@ interface StreamingMarkdownProps {
 export function StreamingMarkdown({
   content,
   streaming,
+  animate = false,
   onUpdate,
   onComplete,
 }: StreamingMarkdownProps) {
-  const [displayed, setDisplayed] = useState(streaming ? "" : content);
-
-  const animatedRef = useRef(streaming);
-
-  const completedRef = useRef(false);
-
-  const updateRef = useRef(onUpdate);
-
-  const completeRef = useRef(onComplete);
-
-  useEffect(() => {
-    updateRef.current = onUpdate;
-    completeRef.current = onComplete;
-  }, [onUpdate, onComplete]);
-
-  useEffect(() => {
-    if (streaming) {
-      animatedRef.current = true;
-      completedRef.current = false;
-    }
-
-    if (!animatedRef.current) {
-      setDisplayed(content);
-      return;
-    }
-
-    if (displayed === content) return;
-
-    // Reveal small groups of characters.
-    // Catch up faster if a large chunk arrives.
-    const timer = window.setTimeout(() => {
-      setDisplayed((previous) => {
-        if (!content.startsWith(previous)) {
-          return content;
-        }
-
-        const remaining = content.length - previous.length;
-
-        const step = Math.min(32, Math.max(2, Math.ceil(remaining / 12)));
-
-        return content.slice(0, previous.length + step);
-      });
-    }, 16);
-
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [content, displayed, streaming]);
-
-  useEffect(() => {
-    updateRef.current?.();
-  }, [displayed]);
-
-  const revealing = animatedRef.current && displayed !== content;
-
+  // Keep one reveal clock while tokens arrive. Restarting a timeout on
+  // every change can starve the renderer when chunks arrive quickly.
+  const [live] = useState(streaming || animate);
+  const [length, setLength] = useState(0);
+  const target = useRef(content);
+  const completed = useRef(false);
+  const revealing = live && length < content.length;
+  const displayed = revealing ? content.slice(0, length) : content;
   const active = streaming || revealing;
 
   useEffect(() => {
-    if (!active && !completedRef.current) {
-      completedRef.current = true;
-
-      completeRef.current?.();
+    target.current = content;
+  }, [content]);
+  useEffect(() => {
+    if (!revealing) return;
+    const reduced = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    const timer = window.setInterval(() => {
+      setLength((shown) => {
+        const text = target.current;
+        if (reduced) return text.length;
+        const left = text.length - shown;
+        if (left <= 0) return text.length;
+        const step = Math.max(1, Math.ceil(left / 32));
+        let end = shown + step;
+        if (/[\uD800-\uDBFF]/.test(text[end - 1])) end++;
+        return Math.min(end, text.length);
+      });
+    }, 20);
+    return () => window.clearInterval(timer);
+  }, [revealing]);
+  useEffect(() => {
+    onUpdate?.();
+  }, [displayed, onUpdate]);
+  useEffect(() => {
+    if (!active && !completed.current) {
+      completed.current = true;
+      onComplete?.();
     }
-  }, [active]);
+  }, [active, onComplete]);
 
   return (
     <div className={styles.markdown} aria-busy={active}>

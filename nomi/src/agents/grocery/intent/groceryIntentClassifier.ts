@@ -1,3 +1,5 @@
+import { referencesChoices } from "../../../lib/graph/productChoices";
+import { availabilityTerm } from "../../../services/shopping-intent";
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import { ZodError } from "zod";
 
@@ -300,6 +302,35 @@ function enforceOperationPolicy(
   }));
 }
 
+function groundedOperations(message: string, operations: GroceryOperation[]) {
+  const words = (value: string) =>
+    value
+      .toLowerCase()
+      .match(/[\p{L}\p{N}]+/gu)
+      ?.map((word) => word.replace(/s$/, "")) ?? [];
+  const requested = new Set(words(message));
+  const inquiry =
+    /\b(?:do you (?:have|carry|sell|stock)|have you got|available|in stock|can i see|do you offer)\b/i.test(
+      message,
+    ) &&
+    !/\b(?:add|buy|get me|put|remove|delete|clear|change|set|increase|decrease)\b/i.test(
+      message,
+    );
+  return operations.every((op) => {
+    if (
+      inquiry &&
+      !["product_inquiry", "cart_inquiry", "view_cart", "other"].includes(
+        op.intent,
+      )
+    )
+      return false;
+    if (op.intent !== "add_item" && op.intent !== "product_inquiry")
+      return true;
+    const product = words(op.itemHint ?? "");
+    return product.length > 0 && product.every((word) => requested.has(word));
+  });
+}
+
 // ========================================
 // 8. PARSE LLM RESPONSE
 // ========================================
@@ -353,6 +384,9 @@ export async function classifyGroceryIntent(
   // FIRST: DETERMINISTIC CLASSIFICATION
   // ======================================
 
+  const term = availabilityTerm(message);
+  if (term)
+    return createDeterministicResult("product_inquiry", message, false, term);
   const deterministicResult = classifyDeterministically(message);
 
   if (deterministicResult) {
@@ -388,7 +422,10 @@ export async function classifyGroceryIntent(
 
     currentRequest: message,
 
-    pendingProductOptions: pendingOptions.map((group) => ({
+    pendingProductOptions: (referencesChoices(message, pendingOptions)
+      ? pendingOptions
+      : []
+    ).map((group) => ({
       itemIndex: group.itemIndex,
 
       itemHint: group.itemHint,
@@ -404,17 +441,8 @@ export async function classifyGroceryIntent(
       })),
     })),
 
-    conversationHistory: conversationContext.conversationHistory
-      .slice(-10)
-      .map((entry) => ({
-        senderId: entry.senderId,
-
-        senderName: entry.senderName,
-
-        role: entry.role,
-
-        content: entry.content,
-      })),
+    // Earlier turns can contain valid but already executed orders. The only
+    // context needed for a product selection is the scoped set above.
   };
 
   // ======================================
@@ -466,6 +494,11 @@ Do not include Markdown or explanations.
       const operations = parsed.requiresClarification
         ? []
         : enforceOperationPolicy(parsed.operations);
+
+      // Reject invented products before any tools run, even if the model
+      // labels an earlier purchase as part of this request.
+      if (!groundedOperations(message, operations))
+        throw new Error("Unsupported operation for current message");
 
       const result: GroceryIntentClassification = {
         operations,

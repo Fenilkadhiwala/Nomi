@@ -10,33 +10,6 @@ export async function checkAuthRateLimit(
 ): Promise<boolean> {
   const keyHash = createHash("sha256").update(identifier).digest("hex");
 
-  const debug = await pool.query(`
-    SELECT
-      current_user,
-      session_user,
-      current_database(),
-      current_schema(),
-      inet_server_addr()::text AS server_address,
-      inet_server_port() AS server_port,
-      has_table_privilege(
-        current_user,
-        'public.auth_rate_limits',
-        'INSERT'
-      ) AS can_insert,
-      has_table_privilege(
-        current_user,
-        'public.auth_rate_limits',
-        'UPDATE'
-      ) AS can_update,
-      has_table_privilege(
-        current_user,
-        'public.auth_rate_limits',
-        'SELECT'
-      ) AS can_select
-  `);
-
-  console.log("DATABASE CONNECTION DEBUG:", debug.rows[0]);
-
   const result = await pool.query<{
     attempts: number;
   }>(

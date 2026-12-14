@@ -11,23 +11,19 @@ import styles from "./NomiResponse.module.css";
 interface NomiResponseProps {
   content: string;
   streaming?: boolean;
+  animate?: boolean;
   onUpdate?: () => void;
 }
 
 export function NomiResponse({
   content,
   streaming = false,
+  animate = false,
   onUpdate,
 }: NomiResponseProps) {
   const [copied, setCopied] = useState(false);
 
-  const [renderComplete, setRenderComplete] = useState(!streaming);
-
-  useEffect(() => {
-    if (streaming) {
-      setRenderComplete(false);
-    }
-  }, [streaming]);
+  const [renderComplete, setRenderComplete] = useState(!streaming && !animate);
 
   useEffect(() => {
     if (!copied) return;
@@ -56,6 +52,7 @@ export function NomiResponse({
       <StreamingMarkdown
         content={content}
         streaming={streaming}
+        animate={animate}
         onUpdate={onUpdate}
         onComplete={() => {
           setRenderComplete(true);

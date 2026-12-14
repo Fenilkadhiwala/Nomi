@@ -176,10 +176,8 @@ Your ONLY job is to determine whether the user's message is directed
 toward Nomi (the AI assistant) or toward the other human members of
 the household.
 
-You MUST return exactly one of:
-
-"agent"
-"household"
+Questions asking for recipes, grocery advice, ingredient substitutions, meal ideas or cooking instructions target the agent unless clearly addressed to another person. Common grocery lists including multiline lists target the agent.
+Use the classify_target tool once. Set target to "agent" or "household".
 
 Do NOT determine the user's intent.
 Do NOT answer the user's message.

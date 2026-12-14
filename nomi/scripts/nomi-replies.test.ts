@@ -1,0 +1,464 @@
+import "dotenv/config";
+import test from "node:test";
+import assert from "node:assert/strict";
+import { streamOutcome, turnOutcome } from "../src/lib/langchain/nomiReply";
+import { conversationContextStorage } from "../src/lib/memory/conversationContext";
+import { responseStreamContext } from "../src/lib/langchain/responseStreamContext";
+import type { ConversationContext } from "../src/lib/memory/types";
+import { llm } from "../src/lib/langchain/chat";
+import { pool } from "../src/lib/db/pool";
+import { formatCatalogResponse } from "../src/agents/grocery/utils/formatCatalogResponse";
+import { builder } from "../src/lib/graph/builder";
+
+const ctx = {
+  currentMessageId: 32,
+  currentUser: { id: 7, firstName: "Fenil" },
+  group: { id: 4, members: [] },
+  userMemories: [],
+} as unknown as ConversationContext;
+const card = {
+  sourceMessageId: 32,
+  requestedByUserId: 7,
+  groupId: 4,
+  itemIndex: 0,
+  itemHint: "bread",
+  quantity: 1,
+  products: [{ id: 5, name: "Honey Wheat", price_cents: 400 }],
+};
+test("only present-turn cards go to the writer, without catalog rows or URLs", () => {
+  const facts = formatCatalogResponse([{ ...card, status: "success" }]);
+  const payload = turnOutcome(
+    "shopping",
+    "bread https://example.com/private",
+    facts,
+    [
+      card,
+      { ...card, sourceMessageId: 31 },
+      { ...card, groupId: 2 },
+      { ...card, requestedByUserId: 5 },
+    ],
+    ctx,
+  );
+  assert.equal(payload.cards?.length, 1);
+  assert.equal(payload.result, "");
+  assert.doesNotMatch(JSON.stringify(payload), /private|Honey Wheat|4\.00/);
+});
+test("graph generates exactly one answer and streams provider chunks before completion", async (t) => {
+  const chunks: string[] = [];
+  const search = t.mock.method(pool, "query", async () => ({
+    rows: card.products,
+  }));
+  const model = t.mock.method(llm, "stream", async function* () {
+    yield { content: "<think>private" };
+    yield { content: "</think>Which loaf " };
+    assert.deepEqual(chunks, ["Which loaf "]);
+    yield { content: [{ type: "text", text: "looks good to you?" }] };
+  });
+  const graph = builder.compile();
+  const result = await conversationContextStorage.run(ctx, () =>
+    responseStreamContext.run(
+      {
+        onChunk: (c) => {
+          chunks.push(c);
+        },
+      },
+      () =>
+        graph.invoke({
+          message: "bread",
+          senderId: "7",
+          groupId: 4,
+          lastResponse: "",
+        }),
+    ),
+  );
+  assert.equal(model.mock.callCount(), 1);
+  assert.equal(search.mock.callCount(), 1);
+  assert.equal(chunks.length, 2);
+  assert.equal(result.lastResponse, "Which loaf looks good to you?");
+  assert.equal(chunks.join(""), result.lastResponse);
+  assert.deepEqual(result.pendingOptions[0].products, card.products);
+});
+test("cart changes use generated language, never re-run actions on provider failure", async () => {
+  const result = "Added 2 × Milk.";
+  const chunks: string[] = [];
+  const reply = await streamOutcome(
+    { kind: "shopping", result },
+    (s) => {
+      chunks.push(s);
+    },
+    async (_, send) => {
+      await send?.("You've got ");
+      await send?.("2 milks in the cart.");
+      return "You've got 2 milks in the cart.";
+    },
+  );
+  assert.equal(reply, chunks.join(""));
+  assert.notEqual(reply, result);
+  let calls = 0;
+  assert.equal(
+    await streamOutcome({ kind: "shopping", result }, undefined, async () => {
+      calls++;
+      throw Error("offline");
+    }),
+    result,
+  );
+  assert.equal(calls, 1);
+});
+test("unverified financial amounts cannot leak through the response stream", async () => {
+  const result = "Who will pay the full $59.99?";
+  const chunks: string[] = [];
+  const reply = await streamOutcome(
+    { kind: "checkout", result },
+    (s) => {
+      chunks.push(s);
+    },
+    async (_, send) => {
+      await send?.("I charged $100.");
+      return "I charged $100.";
+    },
+  );
+  assert.equal(reply, result);
+  assert.equal(chunks.join(""), result);
+  assert.ok(chunks.length > 1);
+});
+test("payment summaries retain exact debts and generated wording", async () => {
+  const result = "Jainam paid $59.99.\n\nFenil owes Jainam $10.00.";
+  const chunks: string[] = [];
+  const reply = await streamOutcome(
+    { kind: "notice", result },
+    (s) => {
+      chunks.push(s);
+    },
+    async () => "Here’s how the group split worked out.",
+  );
+  assert.ok(reply.endsWith(result));
+  assert.equal(chunks.join(""), reply);
+  assert.ok(reply.startsWith("Here’s"));
+});
+test("empty household results remain silent and require no LLM call", async () => {
+  let count = 0;
+  assert.equal(
+    await streamOutcome(
+      { kind: "shopping", result: "" },
+      undefined,
+      async () => {
+        count++;
+        return "ignored";
+      },
+    ),
+    "",
+  );
+  assert.equal(count, 0);
+});
+
+test("a payment notice keeps the approval question even if the model claims a split", async () => {
+  const result =
+    "Order #42 · Jainam paid $59.99. No expense recorded yet.\n\nJainam, should I add this to Expenses?";
+  const chunks: string[] = [];
+  const reply = await streamOutcome(
+    { kind: "notice", result },
+    (chunk) => {
+      chunks.push(chunk);
+    },
+    async () => "I've posted everyone's expenses.",
+  );
+  assert.equal(reply, result);
+  assert.equal(chunks.join(""), result);
+});
+
+test("clear result cannot stream a second confirmation prompt", async () => {
+  const chunks: string[] = [];
+  const result = "Cleared the entire group cart. It is empty.";
+  const response = await streamOutcome(
+    { kind: "clear", result },
+    (text) => {
+      chunks.push(text);
+    },
+    async () => "Are you sure you want to clear the cart?",
+  );
+  assert.equal(response, result);
+  assert.equal(chunks.join(""), result);
+});
+
+test("Common grocery lists reach catalog and LLM without household classification", async (t) => {
+  t.mock.method(pool, "query", async (sql: string) => ({
+    rows: sql.includes("nomi_product_picks")
+      ? []
+      : [...card.products, { ...card.products[0], id: 6 }],
+  }));
+  const model = t.mock.method(llm, "stream", async function* () {
+    yield { content: "Which ones should everyone share?" };
+  });
+  const result = await conversationContextStorage.run(ctx, () =>
+    builder.compile().invoke({
+      message: "Common:\nBread,\n2 of Milk",
+      senderId: "7",
+      groupId: 4,
+      lastResponse: "",
+    }),
+  );
+  assert.equal(model.mock.callCount(), 1);
+  assert.equal(result.lastResponse, "Which ones should everyone share?");
+  assert.deepEqual(
+    result.pendingOptions.map((o) => [o.itemHint, o.quantity, o.shared]),
+    [
+      ["bread", 1, true],
+      ["milk", 2, true],
+    ],
+  );
+});
+
+test("cooking advice streams the model answer without invoking shopping tools", async (t) => {
+  const { SupervisorAgent } =
+    await import("../src/agents/supervisor/supervisorAgent");
+  const tools = t.mock.method(llm, "bindTools", () => {
+    throw Error("Unexpected tool request");
+  });
+  const answer = "For two servings, crumble 200 g of paneer.";
+  t.mock.method(llm, "stream", async function* () {
+    yield { content: answer };
+  });
+  const chunks: string[] = [];
+  const result = await new SupervisorAgent().run(
+    "Show me a paneer recipe",
+    [],
+    { userId: 7, groupId: 4 },
+    { ...ctx, conversationHistory: [] },
+    (chunk) => {
+      chunks.push(chunk);
+    },
+  );
+  assert.equal(tools.mock.callCount(), 0);
+  assert.equal(result.response, answer);
+  assert.equal(chunks.join(""), answer);
+});
+
+import { classifyGroceryIntent } from "../src/agents/grocery/intent/groceryIntentClassifier";
+import { referencesChoices } from "../src/lib/graph/productChoices";
+import { browseTerm } from "../src/services/shopping-intent";
+
+const previous = ["ginger garlic paste", "laxmi peanut laddu"].map(
+  (itemHint, itemIndex) => ({
+    ...card,
+    itemHint,
+    itemIndex,
+    sourceMessageId: 31,
+    purpose: "purchase" as const,
+    expiresAt: new Date(Date.now() + 60000).toISOString(),
+  }),
+);
+test("new availability questions replace pending options, including on a miss, without touching the cart", async (t) => {
+  const search = t.mock.method(
+    pool,
+    "query",
+    async (sql: string, args: string[]) => {
+      assert.match(sql, /FROM public.products/);
+      return {
+        rows:
+          args[0] === "soan papdi"
+            ? [1, 2, 3].map((id) => ({
+                id,
+                name: "Soan Papdi",
+                price_cents: 349,
+              }))
+            : [],
+      };
+    },
+  );
+  const cart = t.mock.method(pool, "connect", async () => {
+    throw Error("unexpected cart access");
+  });
+  t.mock.method(
+    llm,
+    "stream",
+    async function* (messages: { content: string }[]) {
+      assert.doesNotMatch(messages[1].content, /ginger|laddu|butter|rice/i);
+      yield {
+        content: JSON.parse(messages[1].content).cards.length
+          ? "Which Soan Papdi would you like?"
+          : "No matches.",
+      };
+    },
+  );
+  const graph = builder.compile();
+  const ask = (message: string) =>
+    conversationContextStorage.run(
+      {
+        ...ctx,
+        conversationHistory: [
+          {
+            id: 31,
+            senderId: "7",
+            role: "user",
+            senderName: "Fenil",
+            createdAt: "",
+            content: "add butter and rice",
+          },
+        ],
+      },
+      () =>
+        graph.invoke({
+          message,
+          senderId: "7",
+          groupId: 4,
+          pendingOptions: previous,
+          lastResponse: "Added butter and rice.",
+        }),
+    );
+  const match = await ask("Bro do you have Soan Papdi?");
+  assert.deepEqual(
+    match.pendingOptions.map((g) => [
+      g.itemHint,
+      g.products.length,
+      g.sourceMessageId,
+    ]),
+    [["soan papdi", 3, 32]],
+  );
+  assert.equal(match.lastResponse, "Which Soan Papdi would you like?");
+  const miss = await ask("Hey Nomi, do you carry missing sweets?");
+  assert.deepEqual(miss.pendingOptions, []);
+  assert.equal(miss.lastResponse, "No matches.");
+  assert.equal(search.mock.callCount(), 2);
+  assert.equal(cart.mock.callCount(), 0);
+  assert.equal(browseTerm("Do you have milk in my cart?"), null);
+  assert.equal(browseTerm("Do you have a recipe for paneer?"), null);
+  assert.equal(referencesChoices("the second one", match.pendingOptions), true);
+  assert.equal(
+    referencesChoices("Bro do you have Soan Papdi?", previous),
+    false,
+  );
+});
+
+test("grocery extraction cannot replay invented products from an unrelated turn", async (t) => {
+  const model = t.mock.method(
+    llm,
+    "invoke",
+    async (messages: { content: string }[]) => {
+      assert.doesNotMatch(messages[1].content, /ginger|laddu|butter|rice/i);
+      return {
+        content: JSON.stringify({
+          operations: [
+            {
+              intent: "add_item",
+              request: "add butter",
+              itemHint: "butter",
+              quantity: 1,
+              allowPersonalization: false,
+            },
+          ],
+          requiresClarification: false,
+          clarificationQuestion: null,
+        }),
+      };
+    },
+  );
+  const result = await classifyGroceryIntent(
+    "Any chance you stock saffron?",
+    previous,
+    {
+      ...ctx,
+      conversationHistory: [
+        {
+          id: 31,
+          senderId: "7",
+          role: "user",
+          senderName: "Fenil",
+          createdAt: "",
+          content: "add butter and rice",
+        },
+      ],
+    },
+  );
+  assert.ok(model.mock.callCount());
+  assert.deepEqual(result.operations, []);
+});
+
+import { streamCardCaption } from "../src/lib/langchain/cardCaption";
+import { cartShares, orderShares } from "../src/services/share-card";
+const basket = {
+  cartId: 1,
+  members: [
+    { id: 1, name: "Fenil Kadhiwala" },
+    { id: 2, name: "Nabhi Shah" },
+  ],
+  lines: [
+    {
+      id: 1,
+      owner: 1,
+      productId: 5,
+      name: "Large Eggs",
+      quantity: 2,
+      unit: 429,
+      shared: true,
+    },
+  ],
+};
+test("invented cart products never reach the stream, even when the first draft hallucinates", async () => {
+  const chunks: string[] = [];
+  let calls = 0;
+  const result = await streamCardCaption(
+    { kind: "cart", lines: basket.lines },
+    (s) => {
+      chunks.push(s);
+    },
+    async (messages, emit) => {
+      assert.equal(emit, undefined);
+      assert.match(JSON.stringify(messages), /Large Eggs/);
+      return ++calls === 1
+        ? "Here are the apples in your cart."
+        : "Here’s your current cart.";
+    },
+  );
+  assert.equal(result, "Here’s your current cart.");
+  assert.equal(chunks.join(""), result);
+  assert.equal(calls, 2);
+});
+test("cart split captions come from the model and never append a receipt", async () => {
+  const card = cartShares(basket);
+  for (const text of [
+    "Here’s the updated split.",
+    "Take a look at your revised shares.",
+  ]) {
+    assert.equal(
+      await streamCardCaption(card, undefined, async () => text),
+      text,
+    );
+  }
+  assert.deepEqual(
+    card.shares.map((m) => m.cents),
+    [429, 429],
+  );
+});
+test("only a payer question can accompany a proposed expense, never a false posting", async () => {
+  const card = orderShares({
+    id: 6,
+    basket,
+    fee: 0,
+    payer: 1,
+    status: "paid",
+    created: "",
+    received: [],
+    expensePosted: false,
+  });
+  const chunks: string[] = [];
+  assert.equal(
+    await streamCardCaption(
+      card,
+      (s) => {
+        chunks.push(s);
+      },
+      async () => "I've posted the expenses.",
+    ),
+    "$8.58",
+  );
+  assert.deepEqual(chunks, []);
+  assert.equal(
+    await streamCardCaption(
+      card,
+      undefined,
+      async () => "Would you like me to add this split to Expenses?",
+    ),
+    "Fenil Kadhiwala, would you like me to add this split to Expenses?",
+  );
+  assert.equal(card.kind, "proposal");
+});

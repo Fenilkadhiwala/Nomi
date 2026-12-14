@@ -1,4 +1,7 @@
 export interface ChatMessageMetadata extends Partial<GroupSystemMessageMetadata> {
+  shareCard?: import("../services/share-card").ShareCard;
+  cartSnapshot?: import("../services/expense.service").Basket;
+  suggestions?: import("../lib/graph/state").PendingProductGroup[];
   stream_id?: string;
   reply_to_message_id?: number;
   is_streaming?: boolean;

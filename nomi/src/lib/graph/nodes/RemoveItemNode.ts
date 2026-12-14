@@ -42,9 +42,9 @@ export async function removeItemNode(state: State): Promise<Partial<State>> {
     if (
       !result.removeEntirely &&
       result.quantityToRemove &&
-      result.quantityToRemove < target.quantity
+      result.quantityToRemove < (target.quantity ?? 1)
     ) {
-      const newQuantity = target.quantity - result.quantityToRemove;
+      const newQuantity = (target.quantity ?? 1) - result.quantityToRemove;
       updatedItems[idx] = { ...target, quantity: newQuantity };
       removedNames.push(
         `${result.quantityToRemove} × ${target.name} (now ${newQuantity} left)`,

@@ -20,6 +20,8 @@ import {
   SignOutIcon,
   ShoppingCartIcon,
   WalletIcon,
+  ChatCircleDotsIcon,
+  ReceiptIcon,
 } from "@phosphor-icons/react";
 import { getDisplayMemberCount } from "@/src/lib/nomi/nomi-member";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -35,6 +37,9 @@ import type { AuthUser } from "@/src/types/types";
 
 import { DashboardChat } from "./DashboardChat";
 import { GroupSidebar } from "./GroupSidebar";
+import styles from "./ShoppingChat.module.css";
+import { Expenses } from "../Expenses";
+import { Shopping, type Panel } from "../Shopping";
 import { GroupHeader } from "./GroupHeader";
 import { GroupProfileDrawer } from "./GroupProfileDrawer";
 
@@ -62,7 +67,9 @@ interface SidebarContentProps {
   loggingOut: boolean;
   canCreateHousehold: boolean;
   onCreateHousehold: () => void;
-  onNavigate?: () => void;
+  onNavigate: () => void;
+  expensesActive: boolean;
+  onExpenses?: () => void;
   buddyConfig: BuddyConfig | null;
 }
 
@@ -77,6 +84,8 @@ function SidebarContent({
   canCreateHousehold,
   onCreateHousehold,
   onNavigate,
+  expensesActive,
+  onExpenses,
   buddyConfig,
 }: SidebarContentProps) {
   return (
@@ -112,7 +121,20 @@ function SidebarContent({
         scrollbarSize={5}
       >
         <Box pb={24}>
-          <GroupSidebar onGroupSelect={onNavigate} />
+          <GroupSidebar onGroupSelect={onNavigate} showSelection={!expensesActive} />
+          {onExpenses && (
+            <Box px={14} mt={16}>
+              <Divider mb={14} color="rgba(255,255,255,0.13)" />
+              <UnstyledButton
+                className={styles.expensesLink}
+                aria-current={expensesActive ? "page" : undefined}
+                onClick={onExpenses}
+              >
+                <WalletIcon size={22} weight={expensesActive ? "fill" : "regular"} />
+                Expenses
+              </UnstyledButton>
+            </Box>
+          )}
 
           {/* Create Household */}
           {canCreateHousehold && (
@@ -147,65 +169,6 @@ function SidebarContent({
               </UnstyledButton>
             </Box>
           )}
-
-          {/* Other navigation */}
-          <Box px={14} mt={25}>
-            <Divider color="rgba(255,255,255,0.12)" mb={20} />
-
-            <Stack gap={5}>
-              {/* Cart */}
-              <UnstyledButton
-                disabled
-                style={{
-                  width: "100%",
-                  padding: "12px 14px",
-                  borderRadius: 11,
-                  opacity: 0.55,
-                  cursor: "not-allowed",
-                }}
-              >
-                <Group justify="space-between" wrap="nowrap">
-                  <Group gap={13} wrap="nowrap">
-                    <ShoppingCartIcon size={21} color="#FFFFFF" />
-
-                    <Text c="white" fz={14} fw={500}>
-                      Your Cart
-                    </Text>
-                  </Group>
-
-                  <Text c={SIDEBAR_MUTED} fz={10}>
-                    Soon
-                  </Text>
-                </Group>
-              </UnstyledButton>
-
-              {/* Expenses */}
-              <UnstyledButton
-                disabled
-                style={{
-                  width: "100%",
-                  padding: "12px 14px",
-                  borderRadius: 11,
-                  opacity: 0.55,
-                  cursor: "not-allowed",
-                }}
-              >
-                <Group justify="space-between" wrap="nowrap">
-                  <Group gap={13} wrap="nowrap">
-                    <WalletIcon size={21} color="#FFFFFF" />
-
-                    <Text c="white" fz={14} fw={500}>
-                      Expenses
-                    </Text>
-                  </Group>
-
-                  <Text c={SIDEBAR_MUTED} fz={10}>
-                    Soon
-                  </Text>
-                </Group>
-              </UnstyledButton>
-            </Stack>
-          </Box>
         </Box>
       </ScrollArea>
 
@@ -287,7 +250,8 @@ export function DashboardShell() {
       ? Number(requestedGroupIdParam)
       : null;
 
-  const [groupProfileOpened, setGroupProfileOpened] = useState(false);
+  const [shopping, setShopping] = useState<Panel | null>(null);
+  const [profileGroup, setProfileGroup] = useState<string | null>(null);
 
   const [user, setUser] = useState<AuthUser | null>(null);
 
@@ -492,10 +456,6 @@ export function DashboardShell() {
   // CLOSE PROFILE ON GROUP CHANGE
   // ===================================================
 
-  useEffect(() => {
-    setGroupProfileOpened(false);
-  }, [activeGroupId]);
-
   // ===================================================
   // LOGOUT
   // ===================================================
@@ -562,13 +522,7 @@ export function DashboardShell() {
           placeItems: "center",
         }}
       >
-        <Stack align="center" gap="md">
-          <Loader color={GREEN} size="md" />
-
-          <Text c={MUTED} fz={13}>
-            Preparing your workspace...
-          </Text>
-        </Stack>
+        <Loader color={GREEN} size="md" aria-label="Loading" />
       </Box>
     );
   }
@@ -588,7 +542,7 @@ export function DashboardShell() {
         }}
       >
         <Stack align="center" gap="md">
-          <Text c={MUTED}>We couldn't load your account.</Text>
+          <Text c={MUTED}>We couldn’t load your account.</Text>
 
           <Button color="dark" onClick={() => window.location.reload()}>
             Try again
@@ -610,6 +564,11 @@ export function DashboardShell() {
   // DASHBOARD
   // ===================================================
 
+  function openExpenses() {
+    setShopping("Expenses");
+    setDrawerOpened(false);
+  }
+
   return (
     <Box
       h="100dvh"
@@ -629,6 +588,9 @@ export function DashboardShell() {
         }}
       >
         <SidebarContent
+          expensesActive={shopping === "Expenses"}
+          onExpenses={activeGroup ? openExpenses : undefined}
+          onNavigate={() => setShopping(null)}
           user={user}
           onLogout={handleLogout}
           loggingOut={loggingOut}
@@ -658,13 +620,18 @@ export function DashboardShell() {
         }}
       >
         <SidebarContent
+          expensesActive={shopping === "Expenses"}
+          onExpenses={activeGroup ? openExpenses : undefined}
           user={user}
           onLogout={handleLogout}
           loggingOut={loggingOut}
           canCreateHousehold={canCreateHousehold}
           onCreateHousehold={handleCreateHousehold}
           buddyConfig={buddyConfig}
-          onNavigate={() => setDrawerOpened(false)}
+          onNavigate={() => {
+            setDrawerOpened(false);
+            setShopping(null);
+          }}
         />
       </Drawer>
 
@@ -707,31 +674,82 @@ export function DashboardShell() {
             aria-label="Toggle navigation"
           />
 
-          {activeGroup && (
-            <GroupHeader
-              name={activeGroup.name}
-              memberCount={getDisplayMemberCount(activeGroup.member_count)}
-              onClick={() => setGroupProfileOpened(true)}
-            />
+          {shopping === "Expenses" ? (
+            <Group gap="sm">
+              <WalletIcon size={26} color={GREEN} />
+              <div>
+                <Text fw={700}>Expenses</Text>
+                <Text size="xs" c="dimmed">
+                  Across all your groups
+                </Text>
+              </div>
+            </Group>
+          ) : (
+            activeGroup && (
+              <GroupHeader
+                name={activeGroup.name}
+                memberCount={getDisplayMemberCount(activeGroup.member_count)}
+                onClick={() => setProfileGroup(String(activeGroupId))}
+              />
+            )
           )}
         </Box>
-
-        {/* Chat */}
         {activeGroup ? (
-          <Box
-            style={{
-              flex: 1,
-              minHeight: 0,
-              display: "flex",
-              flexDirection: "column",
-            }}
-          >
-            <DashboardChat
-              key={activeGroup.id}
-              user={user}
-              buddyConfig={buddyConfig}
-            />
-          </Box>
+          <>
+            {shopping !== "Expenses" && (
+              <nav className={styles.navigation} aria-label="Workspace">
+                {(
+                  [
+                    ["Chat", ChatCircleDotsIcon],
+                    ["Cart", ShoppingCartIcon],
+                    ["Orders", ReceiptIcon],
+                  ] as const
+                ).map(([label, Icon]) => {
+                  const selected = (shopping ?? "Chat") === label;
+                  return (
+                    <button
+                      type="button"
+                      key={label}
+                      aria-pressed={selected}
+                      onClick={() => setShopping(label === "Chat" ? null : label)}
+                    >
+                      <Icon size={21} weight={selected ? "fill" : "regular"} />
+                      {label}
+                    </button>
+                  );
+                })}
+              </nav>
+            )}
+            {shopping === "Expenses" ? (
+              <Expenses user={Number(user.id)} />
+            ) : (
+              shopping && (
+                <Shopping
+                  key={activeGroup.id}
+                  group={Number(activeGroup.id)}
+                  user={Number(user.id)}
+                  name={activeGroup.name}
+                  panel={shopping}
+                  close={() => setShopping(null)}
+                />
+              )
+            )}
+            <Box
+              style={{
+                flex: 1,
+                minHeight: 0,
+                display: shopping ? "none" : "flex",
+                flexDirection: "column",
+              }}
+            >
+              <DashboardChat
+                openShopping={setShopping}
+                key={activeGroup.id}
+                user={user}
+                buddyConfig={buddyConfig}
+              />
+            </Box>
+          </>
         ) : (
           <Box
             style={{
@@ -768,8 +786,8 @@ export function DashboardShell() {
 
       {/* Group profile */}
       <GroupProfileDrawer
-        opened={groupProfileOpened && !!activeGroup}
-        onClose={() => setGroupProfileOpened(false)}
+        opened={profileGroup === String(activeGroupId) && !!activeGroup}
+        onClose={() => setProfileGroup(null)}
         group={activeGroup}
         currentUserId={Number(user.id)}
       />

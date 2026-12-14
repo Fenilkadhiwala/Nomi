@@ -149,8 +149,7 @@ Examples:
 - "Get that one."
 - "Add the Wonder one."
 
-Use pending options and relevant recent
-conversation history to understand references.
+Use only the supplied pending options to resolve selections. Never treat options as new requests. Keep itemHint in the user's original words.
 
 Extract itemHint only if a product is explicitly
 identified in the current request.
