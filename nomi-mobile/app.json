@@ -14,6 +14,11 @@
     "android": {
       "package": "com.shopwithnomi.app",
       "versionCode": 1
+    },
+    "extra": {
+      "eas": {
+        "projectId": "154eda29-ca8a-4fd4-954b-de14decc0d67"
+      }
     }
   }
 }

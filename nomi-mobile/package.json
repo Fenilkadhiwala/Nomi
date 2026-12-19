@@ -16,7 +16,7 @@
     "@expo-google-fonts/dm-sans": "^0.4.2",
     "@expo-google-fonts/fraunces": "^0.4.3",
     "@expo/metro-runtime": "~58.0.19",
-    "@react-native-community/netinfo": "^12.0.1",
+    "@react-native-community/netinfo": "12.0.1",
     "expo": "~58.1.4",
     "expo-clipboard": "~58.0.4",
     "expo-font": "~58.0.12",
@@ -34,8 +34,7 @@
   },
   "devDependencies": {
     "@types/react": "^19.2.0",
-    "eas-cli": "^28.5.0",
     "prettier": "^3.6.0",
-    "typescript": "~5.9.3"
+    "typescript": "~6.0.3"
   }
 }
