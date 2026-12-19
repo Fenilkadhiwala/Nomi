@@ -1,21 +1,19 @@
 {
   "expo": {
     "name": "Nomi",
-    "slug": "shopwithnomi",
-    "scheme": "nomi",
+    "slug": "nomi",
     "version": "1.0.0",
     "orientation": "portrait",
+    "scheme": "nomi",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
-    "backgroundColor": "#FCFAF6",
     "ios": {
+      "supportsTablet": false,
       "bundleIdentifier": "com.shopwithnomi.app",
-      "supportsTablet": true
+      "buildNumber": "1"
     },
     "android": {
       "package": "com.shopwithnomi.app",
-      "softwareKeyboardLayoutMode": "resize"
-    },
-    "plugins": ["expo-secure-store", "expo-font"]
+      "versionCode": 1
+    }
   }
 }
