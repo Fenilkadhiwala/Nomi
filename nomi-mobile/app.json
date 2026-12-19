@@ -8,12 +8,10 @@
     "icon": "./assets/icon.png",
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.shopwithnomi.app",
-      "buildNumber": "1"
+      "bundleIdentifier": "com.shopwithnomi.app"
     },
     "android": {
-      "package": "com.shopwithnomi.app",
-      "versionCode": 1
+      "package": "com.shopwithnomi.app"
     },
     "extra": {
       "eas": {
