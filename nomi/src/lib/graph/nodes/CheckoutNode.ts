@@ -67,14 +67,18 @@ export async function checkoutNode(state: State): Promise<Partial<State>> {
       if ("error" in cmd) return answer(cmd.error);
       const { lines, members } = view.basket;
       const exceptions: { line: number; memberIds: number[] }[] = [];
+      const targeted = new Set<number>();
       const normalize = (s: string) =>
         s
           .toLowerCase()
           .replace(/[^\p{L}\p{N}]+/gu, " ")
           .trim();
       for (const { terms, names } of cmd.exceptions) {
-        const ids = resolveSplitMembers(names, members, ctx.userId);
-        if (!ids)
+        const everyone = /^(?:everyone|all|the group)$/.test(names);
+        const ids = everyone
+          ? undefined
+          : resolveSplitMembers(names, members, ctx.userId);
+        if (!everyone && !ids)
           return answer(
             "No cart change. Which group members should share " +
               terms.join(" and ") +
@@ -89,21 +93,24 @@ export async function checkoutNode(state: State): Promise<Partial<State>> {
           if (
             !matches.length ||
             new Set(matches.map((l) => l.productId)).size > 1 ||
-            matches.some((l) => exceptions.some((e) => e.line === l.id))
+            matches.some((l) => targeted.has(l.id))
           )
             return answer(
               "No cart change. Which product do you mean by " +
                 term +
                 "? Use its exact name and brand.",
             );
-          for (const l of matches)
-            exceptions.push({ line: l.id, memberIds: ids });
+          for (const l of matches) {
+            targeted.add(l.id);
+            if (ids) exceptions.push({ line: l.id, memberIds: ids });
+          }
         }
       }
       const { basket } = await shopping(ctx, {
         kind: "cart_split",
         version: view.version,
         exceptions,
+        ...("onlyListed" in cmd ? { onlyLines: [...targeted] } : {}),
       });
       return summary(cartShares(basket));
     }
@@ -117,7 +124,21 @@ export async function checkoutNode(state: State): Promise<Partial<State>> {
             members,
             ctx.userId,
           );
-      if (!everyone && (!memberIds || memberIds.length < 2))
+      // A bare "X for Y" may also be ordinary conversation ("ready for
+      // dinner"). If neither side matches, let the normal classifier decide.
+      if (
+        cmd.assignment &&
+        !everyone &&
+        !memberIds &&
+        !/\b(?:nomi|split|share|is|are|between|among)\b/i.test(state.message) &&
+        !lines.some((line) => line.name.toLowerCase().includes(cmd.term))
+      )
+        return { lastResponse: "" };
+      if (
+        (!everyone &&
+          (!memberIds || (!cmd.assignment && memberIds.length < 2))) ||
+        (cmd.excludeSender && (everyone || memberIds?.includes(ctx.userId)))
+      )
         return answer(
           "No cart change. Which members should share it? Please use their full names.",
         );

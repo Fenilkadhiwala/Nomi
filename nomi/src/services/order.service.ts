@@ -34,6 +34,7 @@ export const actionSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("cart_split"),
     version,
+    onlyLines: z.array(id).min(1).optional(),
     exceptions: z.array(z.object({ line: id, memberIds: participants })),
   }),
   z.object({
@@ -395,17 +396,18 @@ async function execute(db: PoolClient, ctx: AgentContext, a: Action) {
     if (!b.cartId || !b.lines.length)
       throw new ShoppingError("Your cart is empty.");
     const exceptions = new Map(a.exceptions.map((e) => [e.line, e.memberIds]));
+    const scope = new Set(a.onlyLines ?? b.lines.map((l) => l.id));
     if (
+      !scope.size ||
+      [...scope].some((id) => !b.lines.some((l) => l.id === id)) ||
       exceptions.size !== a.exceptions.length ||
       a.exceptions.some(
-        (e) =>
-          !b.lines.some((l) => l.id === e.line) ||
-          !validRecipients(b, e.memberIds),
+        (e) => !scope.has(e.line) || !validRecipients(b, e.memberIds),
       )
     )
       throw new ShoppingError("Check the items and group members.");
-    for (const line of b.lines)
-      await setSplit(db, b, b.cartId, line.id, true, exceptions.get(line.id));
+    for (const line of scope)
+      await setSplit(db, b, b.cartId, line, true, exceptions.get(line));
   } else if (a.kind === "common") {
     for (const line of b.lines.filter((l) => l.owner === userId))
       await setSplit(db, b, b.cartId!, line.id, a.shared);
@@ -601,21 +603,30 @@ async function execute(db: PoolClient, ctx: AgentContext, a: Action) {
   }
   if (a.kind === "cart_split") {
     const expected = new Map(a.exceptions.map((e) => [e.line, e.memberIds]));
+    const previous = new Map(b.lines.map((l) => [l.id, l]));
+    const scope = a.onlyLines && new Set(a.onlyLines);
     if (
       current.lines.length !== b.lines.length ||
-      current.lines.some(
-        (l) =>
-          !l.shared ||
+      current.lines.some((l) => {
+        const original = previous.get(l.id);
+        const changed = !scope || scope.has(l.id);
+        return (
+          !original ||
+          l.shared !== (changed ? true : original.shared) ||
           JSON.stringify(l.memberIds ?? null) !==
-            JSON.stringify(expected.get(l.id) ?? null),
-      )
+            JSON.stringify(
+              (changed ? expected.get(l.id) : original.memberIds) ?? null,
+            )
+        );
+      })
     )
       throw new ShoppingError("Unable to verify all shares. No cart change.");
     split(current);
   }
   const currentVersion = fingerprint(current);
   const priorReview =
-    a.kind === "cart_split" && currentVersion !== a.version
+    (a.kind === "cart_split" || a.kind === "share_line") &&
+    currentVersion !== a.version
       ? await activeReview(db, groupId, a.version)
       : undefined;
   if (currentVersion !== fingerprint(b))

@@ -17,6 +17,9 @@ import {
 } from "../src/services/order.service";
 import { productLinks } from "../src/services/product-links";
 import { pool } from "../src/lib/db/pool";
+import { builder } from "../src/lib/graph/builder";
+import { llm } from "../src/lib/langchain/chat";
+import { MemoryAgent } from "../src/agents/memory/MemoryAgent";
 const b: Basket = {
   cartId: 1,
   members: [3, 1, 2].map((id) => ({ id, name: String(id) })),
@@ -692,6 +695,231 @@ test(
         "Everything is common except bread and eggs for Nabhi and Fenil 42",
       );
       assert.deepEqual((await shopping(a)).basket.lines[3].memberIds, [1, 3]);
+
+      // Reproduce the phone conversation with three human members.
+      await shopping(a, {
+        kind: "clear",
+        version: (await shopping(a)).version,
+      });
+      await db.query(`UPDATE users SET name='Jeet Dave' WHERE id=1;
+        UPDATE users SET name='Aarav Patel' WHERE id=2;
+        UPDATE users SET name='Riya Shah' WHERE id=3;`);
+      for (const [product, name, unit, quantity] of [
+        [30, "Chicken Thighs", 749, 2],
+        [31, "Penne Pasta", 129, 3],
+        [32, "Amul Butter", 1299, 3],
+      ] as const) {
+        await db.query(
+          "INSERT INTO products(id,name,price_cents) VALUES($1,$2,$3)",
+          [product, name, unit],
+        );
+        await shopping(a, { kind: "add", product, unit, quantity });
+      }
+      await chat(1, "Place the order");
+      const original = (await shopping(a)).review!;
+      for (const message of butterRequests) {
+        const card = (await chat(1, message)).shareCard;
+        assert.ok(card?.kind === "estimate", message);
+        assert.deepEqual(card.allocations, [
+          { product: "Amul Butter", people: ["Aarav Patel", "Riya Shah"] },
+        ]);
+        assert.deepEqual(
+          card.shares.map((s) => s.cents),
+          [1885, 1949, 1948],
+        );
+      }
+      const beforeConflict = await shopping(a);
+      await chat(1, "Nomi, split butter differently");
+      assert.equal((await shopping(a)).version, beforeConflict.version);
+      const conflict = await chat(
+        1,
+        "I won't have butter so it's for Jeet and Riya",
+      );
+      assert.match(conflict.lastResponse!, /No cart change/);
+      assert.equal((await shopping(a)).version, beforeConflict.version);
+      const revised = beforeConflict.review!;
+      assert.equal(revised.phase, "review");
+      assert.notEqual(revised.token, original.token);
+      const allShared = (await chat(1, commonOrder)).shareCard;
+      assert.deepEqual(
+        allShared?.shares.map((s) => s.cents),
+        [1928, 1927, 1927],
+      );
+      const reviewBeforeException = (await shopping(a)).review!;
+      const estimate = (await chat(1, commonSplitRequest)).shareCard;
+      assert.ok(estimate?.kind === "estimate");
+      assert.equal(estimate.everyoneCount, 2);
+      assert.deepEqual(estimate.allocations, [
+        { product: "Amul Butter", people: ["Aarav Patel", "Riya Shah"] },
+      ]);
+      assert.deepEqual(
+        estimate?.shares.map((s) => s.cents),
+        [629, 2577, 2576],
+      );
+      const dinner = await shopping(a);
+      assert.equal(dinner.review?.phase, "review");
+      assert.notEqual(dinner.review?.token, reviewBeforeException.token);
+      for (const invalid of [
+        "Butter for Aarav and Unknown, everything else in common split",
+        "Butter for Aarav and Riya, rest in common split except pasta",
+        "Everything else in common split",
+      ]) {
+        assert.match((await chat(1, invalid)).lastResponse!, /No cart change/);
+        assert.equal((await shopping(a)).version, dinner.version);
+      }
+      await chat(1, butterException);
+      assert.equal((await shopping(a)).review?.token, dinner.review?.token);
+      await chat(1, "Looks good");
+      await chat(1, "I'll pay");
+      const approved = await shopping(a);
+      const placedDinner = await shopping(a, {
+        kind: "checkout",
+        version: dinner.version,
+        token: approved.review!.token,
+        method: "card",
+        approved: true,
+      });
+      const paidDinner = await shopping(a, {
+        kind: "paid",
+        order: placedDinner.orders[0].id,
+        fee: 0,
+        totals: [1498, 387, 3897],
+      });
+      const dinnerCard = (
+        await chat(1, "show split for order #" + paidDinner.orders[0].id)
+      ).shareCard;
+      assert.equal(dinnerCard?.kind, "proposal");
+      assert.deepEqual(dinnerCard?.shares, estimate?.shares);
+      assert.equal(dinnerCard?.total, 5782);
+      const dinnerId = paidDinner.orders[0].id;
+      const saved = (await chat(1, "confirm split for order #" + dinnerId))
+        .shareCard;
+      assert.equal(saved?.kind, "posted");
+      const ledger = await db.query(
+        "SELECT cents FROM nomi_expense_shares WHERE order_id=$1 ORDER BY member_id",
+        [dinnerId],
+      );
+      assert.deepEqual(
+        ledger.rows.map((r) => r.cents),
+        [629, 2577, 2576],
+      );
+
+      // Simulate the mobile messages through the real graph, database and
+      // review. Only the external caption writer is needed for these turns.
+      for (const [product, name, unit, quantity] of [
+        [40, "Wonder Classic White Bread 20 oz loaf", 349, 2],
+        [41, "Silk Almond Milk Original 1/2 gal", 399, 4],
+        [42, "Land O'Lakes Salted Butter 1 lb", 549, 2],
+      ] as const) {
+        await db.query(
+          "INSERT INTO products(id,name,price_cents) VALUES($1,$2,$3)",
+          [product, name, unit],
+        );
+        await shopping(a, { kind: "add", product, unit, quantity });
+      }
+      const graph = builder.compile();
+      const memory = t.mock.method(MemoryAgent.prototype, "run", () =>
+        assert.fail("unexpected preference extraction"),
+      );
+      t.mock.method(llm, "stream", async function* () {
+        yield { content: "Here’s the updated split." };
+      });
+      const send = (message: string) =>
+        conversationContextStorage.run(
+          {
+            currentUser: { id: 1 },
+            group: { id: 1 },
+            conversationHistory: [],
+          } as unknown as ConversationContext,
+          () =>
+            graph.invoke({
+              groupId: 1,
+              senderId: "1",
+              message,
+              lastResponse: "",
+            }),
+        );
+      await chat(1, "Place order");
+      await chat(1, "Butter for Aarav and Riya, everything else common");
+      const beforeListReview = (await shopping(a)).review!;
+      const mixedResult = await send(mixedSplit);
+      assert.equal(mixedResult.lastResponse, "Here’s the updated split.");
+      assert.ok(mixedResult.shareCard?.kind === "estimate");
+      assert.equal(mixedResult.shareCard.total, 3392);
+      assert.equal(mixedResult.shareCard.everyoneCount, 1);
+      assert.deepEqual(
+        mixedResult.shareCard.allocations.map((a) => a.people),
+        [["Jeet Dave"], ["Aarav Patel", "Riya Shah"]],
+      );
+      assert.deepEqual(
+        mixedResult.shareCard.shares.map((s) => s.cents),
+        [1230, 1081, 1081],
+      );
+      const reloaded = await shopping(a);
+      assert.notEqual(reloaded.review!.token, beforeListReview.token);
+      assert.deepEqual(
+        reloaded.basket.lines.map((l) => l.memberIds ?? null),
+        [[1], null, [2, 3]],
+      );
+      assert.deepEqual(
+        (await send(mixedSplitTypo)).shareCard,
+        mixedResult.shareCard,
+      );
+      assert.equal(memory.mock.callCount(), 0);
+      assert.equal((await shopping(a)).review!.token, reloaded.review!.token);
+      for (const unclear of [
+        "Bread common and milk for Riya and butter for Aarav and Unknown",
+        "Bread common, milk for me, bread for Riya",
+        "Bread common, coffee for me",
+        "Bread common, butter for Aarav and",
+      ]) {
+        assert.match((await chat(1, unclear)).lastResponse!, /No cart change/);
+        assert.equal((await shopping(a)).version, reloaded.version);
+      }
+      await chat(1, "Bread common, milk for me");
+      assert.deepEqual(
+        (await shopping(a)).basket.lines.map((l) => l.memberIds ?? null),
+        [null, [1], [2, 3]],
+      );
+      await send(mixedSplitTypo);
+      assert.equal((await shopping(a)).version, reloaded.version);
+      assert.equal((await shopping(a)).orders[0].id, dinnerId);
+      assert.equal((await chat(1, "Ready for dinner")).lastResponse, "");
+      await chat(1, "Looks good");
+      await chat(1, "I'll pay");
+      const mixedReview = await shopping(a);
+      const mixedOrder = await shopping(a, {
+        kind: "checkout",
+        version: mixedReview.version,
+        token: mixedReview.review!.token,
+        method: "card",
+        approved: true,
+      });
+      const orderId = mixedOrder.orders[0].id;
+      await shopping(a, {
+        kind: "paid",
+        order: orderId,
+        fee: 0,
+        totals: [698, 1596, 1098],
+      });
+      const postedSplit = await chat(1, "Confirm split for order #" + orderId);
+      assert.equal(postedSplit.shareCard?.kind, "posted");
+      assert.deepEqual(
+        postedSplit.shareCard?.shares,
+        mixedResult.shareCard.shares,
+      );
+      const postedRows = await db.query(
+        "SELECT member_id, cents FROM nomi_expense_shares WHERE order_id=$1 ORDER BY member_id",
+        [orderId],
+      );
+      assert.deepEqual(
+        postedRows.rows.map((r) => [r.member_id, r.cents]),
+        [
+          [1, 1230],
+          [2, 1081],
+          [3, 1081],
+        ],
+      );
     } finally {
       await db.query("ROLLBACK");
       await db.query("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
@@ -978,7 +1206,10 @@ import {
   matchesSession,
 } from "../src/agents/payment/stripe";
 import { createHmac } from "node:crypto";
-import { checkoutCommand } from "../src/services/shopping-intent";
+import {
+  checkoutCommand,
+  resolveSplitMembers,
+} from "../src/services/shopping-intent";
 test("human language routes review, explicit payer consent, and expense replay", () => {
   for (const message of [
     "Nomi, place the order",
@@ -1383,6 +1614,10 @@ test("grocery lists with a trailing split carry the right recipients on each opt
   for (const [message, expected] of [
     ["Nutella ice cream, ketchup", ["nutella ice cream", "ketchup"]],
     [
+      "Bread\n2 eggs\nEverything in the common split except eggs for Nabhi and Fenil 42",
+      ["bread", "eggs"],
+    ],
+    [
       "Bread\n2 eggs\nEverything is common except eggs for Nabhi and Fenil 42",
       ["bread", "eggs"],
     ],
@@ -1420,4 +1655,148 @@ test("whole cart split instructions handle either word order without treating qu
     "What if everything is common except eggs?",
   ])
     assert.notEqual(checkoutCommand(t)?.kind, "cart_split");
+});
+
+const butterRequests = [
+  "And nomi, I will not have butter so that’s for Riya and aarav okay",
+  "Butter will be in aarav and riya share okay nomi??",
+  "Put butter on Aarav’s and Riya’s share",
+  "Riya and Aarav will share the butter",
+];
+const butterException =
+  "Nomi, not everything’s is in common, butter is in aarav and riya share, everything is else common";
+const commonOrder = "Nomi this order is common, so split accordingly";
+const commonSplitRequest =
+  "Nomi the butter is for Aarav and Riya, everything else in common split";
+const mixedSplit = "Bread for me\nMilk common and butter for aarav and riya";
+const mixedSplitTypo =
+  "Nomi bread for me\nMilk common and butter for aarav ad riya";
+
+test("mixed allocations use the current cart with or without a wake word", () => {
+  for (const message of [
+    mixedSplit,
+    mixedSplitTypo,
+    "Bread is for me, milk is common, butter for Aarav and Riya",
+    "Bread mine; milk shared; butter for Aarav & Riya only",
+  ]) {
+    const cmd = checkoutCommand(message);
+    assert.ok(
+      cmd?.kind === "cart_split" && "exceptions" in cmd && "onlyListed" in cmd,
+      message,
+    );
+    assert.deepEqual(
+      cmd.exceptions.map((e) => e.terms),
+      [["bread"], ["milk"], ["butter"]],
+    );
+    const group = ["Jeet Dave", "Aarav Patel", "Riya Shah"].map((name, i) => ({
+      name,
+      id: i + 1,
+    }));
+    assert.deepEqual(
+      cmd.exceptions.map((e) =>
+        e.names === "everyone" ? null : resolveSplitMembers(e.names, group, 1),
+      ),
+      [[1], null, [2, 3]],
+    );
+    assert.equal(
+      resolveSplitMembers(
+        cmd.exceptions[2].names,
+        [...group, { id: 4, name: "Aarav Shah" }],
+        1,
+      ),
+      undefined,
+    );
+  }
+  for (const text of [
+    "Bread for me",
+    "Milk common",
+    "butter for Aarav and Riya",
+  ])
+    assert.equal(checkoutCommand(text)?.kind, "item_split");
+  for (const text of [
+    "Guys, bread for me?",
+    "I prefer almond milk",
+    "Add milk for me",
+    "What about butter for Riya?",
+    "Thanks for your help",
+    "Don't make bread common",
+  ])
+    assert.equal(checkoutCommand(text), null, text);
+});
+
+test("the common split can precede or follow named exceptions", () => {
+  for (const message of [
+    commonSplitRequest,
+    "Butter for Aarav and Riya, everything else is in the common split",
+    "Only the butter for Aarav and Riya and split the rest equally",
+    "Everything in the common split except butter for Aarav and Riya",
+    "Butter for Aarav and Riya. The rest shared by everyone.",
+    "Split butter between Aarav and Riya, put everything else in the common split",
+    "Butter for Aarav and Riya, split everything else among everyone",
+    "Butter for Aarav and Riya, split the rest between all of us",
+    "Butter for Aarav and Riya, everything else should be split evenly among all of us",
+    "Butter for Aarav and Riya, all other items in common split",
+    "Butter for Aarav and Riya, the rest of the items go in the common split",
+  ]) {
+    assert.deepEqual(
+      checkoutCommand(message),
+      {
+        kind: "cart_split",
+        exceptions: [{ terms: ["butter"], names: "aarav and riya" }],
+      },
+      message,
+    );
+  }
+  assert.deepEqual(
+    checkoutCommand(
+      "Pasta for me; milk for Riya and Jeet; the rest in common split",
+    ),
+    {
+      kind: "cart_split",
+      exceptions: [
+        { terms: ["pasta"], names: "me" },
+        { terms: ["milk"], names: "riya and jeet" },
+      ],
+    },
+  );
+  for (const question of [
+    "Is everything else in the common split?",
+    "Don't put everything in the common split",
+    "What if we split the rest equally?",
+  ])
+    assert.equal(checkoutCommand(question), null);
+});
+
+test("conversational allocations distinguish the speaker from named recipients", () => {
+  for (const message of butterRequests) {
+    const cmd = checkoutCommand(message);
+    assert.ok(cmd?.kind === "item_split", message);
+    assert.equal(cmd.term, "butter");
+    assert.equal(cmd.includeSender, false);
+    assert.deepEqual(cmd.names.split(" and ").sort(), ["aarav", "riya"]);
+  }
+  const unclear = checkoutCommand("Nomi, split butter differently");
+  assert.ok(unclear?.kind === "cart_split" && "error" in unclear);
+  assert.deepEqual(checkoutCommand(commonOrder), {
+    kind: "cart_split",
+    exceptions: [],
+  });
+  for (const message of [
+    butterException,
+    "This order is common except butter for Aarav and Riya",
+  ]) {
+    assert.deepEqual(checkoutCommand(message), {
+      kind: "cart_split",
+      exceptions: [{ terms: ["butter"], names: "aarav and riya" }],
+    });
+  }
+  for (const message of [
+    "I will not have butter",
+    "Is butter in Aarav and Riya’s share?",
+    "Don't split the order evenly",
+    "Is this order common?",
+    "Recipe for pasta",
+  ]) {
+    assert.equal(checkoutCommand(message), null, message);
+  }
 });

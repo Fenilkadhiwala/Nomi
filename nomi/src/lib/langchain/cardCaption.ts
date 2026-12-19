@@ -20,7 +20,7 @@ function validCaption(text: string, card: Card) {
     return false;
   const normalized = text.toLowerCase().replaceAll("’", "'");
   if (
-    card.kind === "cart" &&
+    (card.kind === "cart" || card.kind === "estimate") &&
     normalized.match(/[a-z']+/g)?.some((w) => !words.has(w))
   )
     return false;
@@ -29,6 +29,14 @@ function validCaption(text: string, card: Card) {
     /\b(?:charged|refund|transferred|sent|failed|cancelled|debt|owes?|dollars?|payment|ordered)\b/.test(
       normalized,
     )
+  )
+    return false;
+  if (
+    card.kind === "estimate" &&
+    (normalized.split(/\s+/).length > 10 ||
+      /\b(?:order|checkout|costs|unchanged|same|save|record|purchase|complete|covered)\b/.test(
+        normalized,
+      ))
   )
     return false;
   if (card.kind === "proposal")
@@ -67,7 +75,7 @@ export async function streamCardCaption(
     card.kind === "cart"
       ? "Introduce the current cart below. This is a read-only view."
       : card.kind === "estimate"
-        ? "A cart allocation was updated. Introduce the revised estimated shares without describing the distribution. No expense was created."
+        ? "Introduce the updated split below in seven words or fewer. Mention only the split or shares. Omit costs, actions and next steps."
         : card.kind === "proposal"
           ? "Ask the payer directly in a short question whether to add this split to Expenses. Begin with Should I, Can I, Would you like me to, or Do you want me to. Nothing has been posted."
           : "The split is in Expenses. Confirm that status without claiming a new transaction.";

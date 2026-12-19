@@ -11,7 +11,11 @@ import {
   BackHandler,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
-import { SafeAreaView, SafeAreaProvider } from "react-native-safe-area-context";
+import {
+  SafeAreaView,
+  SafeAreaProvider,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
 import { useFonts } from "expo-font";
 import { DMSans_500Medium } from "@expo-google-fonts/dm-sans/500Medium";
 import { DMSans_700Bold } from "@expo-google-fonts/dm-sans/700Bold";
@@ -182,6 +186,7 @@ type HomeProps = {
   logout: () => void;
 };
 function HomeScreen(p: HomeProps) {
+  const insets = useSafeAreaInsets();
   const { data, error, loading, refresh } = useResource<{ groups: Group[] }>(
     "groups",
   );
@@ -218,6 +223,8 @@ function HomeScreen(p: HomeProps) {
   return (
     <KeyboardAvoidingView
       style={s.fill}
+      // The parent starts below the top safe area. Keyboard frames use screen coordinates.
+      keyboardVerticalOffset={Platform.OS === "ios" ? insets.top : 0}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
       <View
@@ -408,8 +415,14 @@ function Room({
     if (panel === "info") void getMembers();
   }, [panel, getMembers]);
   useEffect(() => {
-    const a = Keyboard.addListener("keyboardDidShow", () => keyboard(true));
-    const b = Keyboard.addListener("keyboardDidHide", () => keyboard(false));
+    const a = Keyboard.addListener(
+      Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow",
+      () => keyboard(true),
+    );
+    const b = Keyboard.addListener(
+      Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide",
+      () => keyboard(false),
+    );
     return () => {
       a.remove();
       b.remove();

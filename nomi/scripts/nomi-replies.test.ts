@@ -9,6 +9,8 @@ import { llm } from "../src/lib/langchain/chat";
 import { pool } from "../src/lib/db/pool";
 import { formatCatalogResponse } from "../src/agents/grocery/utils/formatCatalogResponse";
 import { builder } from "../src/lib/graph/builder";
+import { gratitudeTarget } from "../src/lib/graph/nodes/GratitudeNode";
+import { MemoryAgent } from "../src/agents/memory/MemoryAgent";
 
 const ctx = {
   currentMessageId: 32,
@@ -25,6 +27,130 @@ const card = {
   quantity: 1,
   products: [{ id: 5, name: "Honey Wheat", price_cents: 400 }],
 };
+
+test("thanks after a split is isolated from prior requests, checkout, and memory", async (t) => {
+  const graph = builder.compile();
+  const chunks: string[] = [];
+  const drafts = ["Your order will be placed shortly!", "Happy to help!"];
+  const writer = t.mock.method(
+    llm,
+    "stream",
+    async function* (messages: unknown) {
+      assert.doesNotMatch(
+        JSON.stringify(messages),
+        /Aarav|butter|place order|bread/i,
+      );
+      yield { content: drafts.shift() ?? "Your split is saved." };
+    },
+  );
+  const memory = t.mock.method(MemoryAgent.prototype, "run", () =>
+    assert.fail("memory should not run"),
+  );
+  const connect = t.mock.method(pool, "connect", () =>
+    assert.fail("unexpected shopping operation"),
+  );
+  const send = (message: string, role: "assistant" | "user" = "assistant") =>
+    conversationContextStorage.run(
+      {
+        ...ctx,
+        group: {
+          ...ctx.group,
+          members: [{ id: 8, name: "Aarav Patel", role: "member" }],
+        },
+        conversationHistory: [
+          {
+            id: 30,
+            senderId: "7",
+            senderName: "Fenil",
+            role: "user",
+            content: "place order",
+            createdAt: "",
+          },
+          {
+            id: 31,
+            senderId: "8",
+            senderName: "Nomi",
+            role,
+            content: "Butter for Aarav",
+            createdAt: "",
+          },
+        ],
+      },
+      () =>
+        responseStreamContext.run(
+          {
+            onChunk: (s) => {
+              chunks.push(s);
+            },
+          },
+          () =>
+            graph.invoke({
+              message,
+              groupId: 4,
+              senderId: "7",
+              lastResponse: "old answer",
+              pendingOptions: [card],
+              pendingAction: "confirm_order",
+            }),
+        ),
+    );
+  const result = await send("Thanks");
+  assert.equal(result.lastResponse, "Happy to help!");
+  assert.equal(chunks.join(""), result.lastResponse);
+  assert.equal(result.pendingAction, "confirm_order");
+  assert.deepEqual(result.pendingOptions, [card]);
+  assert.equal(result.shareCard, null);
+  assert.equal(result.cartSnapshot, null);
+  assert.equal((await send("Thanks!", "user")).lastResponse, "");
+  assert.equal((await send("Thanks, Aarav")).lastResponse, "");
+  assert.equal((await send("Thank you guys")).lastResponse, "");
+  assert.equal((await send("Aarav, bread for me")).lastResponse, "");
+  assert.equal(
+    (await send("Guys, milk common and butter for Riya")).lastResponse,
+    "",
+  );
+  assert.equal(writer.mock.callCount(), 2);
+  assert.equal((await send("Thanks Nomi 🙏", "user")).lastResponse, "You're welcome, Fenil!");
+  assert.equal(writer.mock.callCount(), 4);
+  assert.equal(chunks.join(""), "Happy to help!You're welcome, Fenil!");
+  writer.mock.mockImplementation(async () => { throw Error("provider unavailable"); });
+  for (const text of ["Perfect thanks", "Thanks Nomi"]) {
+    chunks.length = 0;
+    const reply = await send(text);
+    assert.equal(reply.lastResponse, "You're welcome, Fenil!");
+    assert.equal(chunks.join(""), reply.lastResponse);
+  }
+  assert.equal(connect.mock.callCount(), 0);
+  assert.equal(memory.mock.callCount(), 0);
+  assert.equal(gratitudeTarget("Thanks, add bread"), undefined);
+});
+
+test("one-off allocations cannot trigger preference extraction, explicit recall still works", async (t) => {
+  const memory = new MemoryAgent();
+  const request = (message: string) =>
+    memory.run(message, { groupId: 4, userId: 7 }, ctx);
+  const extraction = t.mock.method(llm, "invoke", async () => ({
+    content: JSON.stringify({
+      requestType: "memory_recall",
+      operations: [],
+      requiresClarification: false,
+      clarificationQuestion: null,
+    }),
+  }));
+  for (const message of [
+    "Bread for me\nMilk common and butter for aarav ad riya",
+    "Thanks",
+    "Give her half the bread this time",
+  ]) {
+    assert.equal((await request(message)).requestType, "none");
+  }
+  assert.equal(extraction.mock.callCount(), 0);
+  assert.equal(
+    (await request("What milk do I prefer?")).requestType,
+    "memory_recall",
+  );
+  assert.equal(extraction.mock.callCount(), 1);
+});
 test("only present-turn cards go to the writer, without catalog rows or URLs", () => {
   const facts = formatCatalogResponse([{ ...card, status: "success" }]);
   const payload = turnOutcome(
@@ -415,6 +541,15 @@ test("invented cart products never reach the stream, even when the first draft h
 });
 test("cart split captions come from the model and never append a receipt", async () => {
   const card = cartShares(basket);
+  const replies = [
+    "Each person's share remains as shown, with no new costs added.",
+    "Your order is ready to split.",
+    "Here’s the updated split.",
+  ];
+  assert.equal(
+    await streamCardCaption(card, undefined, async () => replies.shift()!),
+    "$8.58",
+  );
   for (const text of [
     "Here’s the updated split.",
     "Take a look at your revised shares.",

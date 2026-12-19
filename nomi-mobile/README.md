@@ -4,24 +4,24 @@ Nomi uses React Native and Expo. The existing Next.js service handles sign-in, t
 
 ## Run locally
 
-Use Node 24 and npm. Keep the `nomi` and `nomi-mobile` folders next to one another. The following commands start in the repository root. The backend needs its existing server environment and a configured development database. The mobile changes add no tables. Use test accounts and a test group.
+Use Node 24 and Yarn Classic 1.22.22. Keep the `nomi` and `nomi-mobile` folders next to one another. The following commands start in the repository root. The backend needs its existing server environment and a configured development database. The mobile changes add no tables. Use test accounts and a test group.
 
 In the first terminal, start the updated API.
 
 ```sh
 cd nomi
-npm run dev
+yarn dev
 ```
 
 In a second terminal, install the mobile dependencies and start Expo.
 
 ```sh
 cd nomi-mobile
-npm ci
-npm start
+yarn install --frozen-lockfile
+yarn start
 ```
 
-Press **i** for an installed iOS Simulator or **a** for a running Android Emulator. The Expo client needs to support the SDK in package.json. You can also use a local native build with `npx expo run:ios` or `npx expo run:android` and the corresponding native toolchain. A native build is needed to test the custom URL scheme.
+Press **i** for an installed iOS Simulator or **a** for a running Android Emulator. The Expo client needs to support the SDK in package.json. You can also use a local native build with `yarn expo run:ios` or `yarn expo run:android` and the corresponding native toolchain. A native build is needed to test the custom URL scheme.
 
 | Target | Default API in development |
 | --- | --- |
@@ -46,12 +46,12 @@ For a release build the default origin is [shopwithnomi.com](https://shopwithnom
 Run these commands from the mobile folder.
 
 ```sh
-npm run typecheck
-npm test
-npx expo export --platform ios --platform android
+yarn typecheck
+yarn test
+yarn expo export --platform ios --platform android
 ```
 
-The test command also checks the local copies of the shared types, expense math and product choice helpers against the server. After intentionally updating their sources in the sibling project, run `node sync-shared.mjs` and review the generated changes. Run `npm run shopping:test` from the server folder to check its shopping logic. Use a dedicated test database for database integration tests.
+The test command also checks the local copies of the shared types, expense math and product choice helpers against the server. After intentionally updating their sources in the sibling project, run `node sync-shared.mjs` and review the generated changes. Run `yarn shopping:test` from the server folder to check its shopping logic. Use a dedicated test database for database integration tests.
 
 ## Device checks before release
 

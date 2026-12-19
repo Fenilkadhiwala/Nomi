@@ -5,13 +5,13 @@ This extends an existing Nomi installation. Keep the existing PostgreSQL databas
 From the nomi directory, with DATABASE_URL pointing to the intended database and APP_ORIGIN matching the app origin, run these commands.
 
 ```sh
-npm run shopping:migrate && npm run dev
+yarn shopping:migrate && yarn dev
 ```
 
 Open the dashboard with two different member accounts in the same group. The Cart button and built-in catalog work independently of Bedrock. Conversational shopping requires the existing AWS, MCP and chat setup. Use the Node runtime with tsx available for the grocery MCP process.
 
 1. Ask Nomi to add milk or paste a descriptive Walmart, Costco or Instacart product link. Link handling searches up to six URL paths, without visiting the retailer. Opaque links need a typed product name. A single unambiguous chat request can add a catalog item directly. For alternatives, tap the desired product. Verify quantities in Cart.
-2. Add the same product as another member. Check that each person controls their own line. Select Common for the whole group or Choose for specific members. Try “add common milk” and “add eggs for Fenil and Jainam”. The bulk action only changes your own lines. The choice applies to all units on that member’s line.
+2. Set shares in chat. With bread, milk and butter in the cart, send “Bread for me” and “Milk common and butter for Aarav and Riya” on separate lines of one message. Substitute two unique member names. Check that bread is yours, milk is for everyone and butter is only for the two named members. Other products keep their shares unless you say “everything else common”. Try “Thanks” after the estimate and verify that the reply leaves checkout and preferences alone.
 3. Fenil sends “place order”. Check the estimated shares and type “looks good”. Only the initiating member can advance the review. Editing the cart or changing membership requires another review. A checkout step expires after 30 minutes of inactivity.
 4. Jainam sends “I will make payment”. Only Jainam sees the private approval form. Choose the payment method and pickup or delivery, then approve. The delivery address is stored in nomi_order_details and is excluded from the group response and chat history. The method is a label. Never enter a card number in chat. “Let someone else pay” releases the payer slot. “Cancel checkout” by the initiator keeps the cart intact.
 5. The default flow creates a Nomi order. Buy separately, then use the payer’s chat card to record the receipt. Include tax and fees and set unavailable lines to zero. Confirming payment saves the receipt and asks the payer whether to post the proposed split. Closing the prompt leaves balances unchanged. This is a payer attestation. Nomi does not verify an external purchase or fulfill deliveries.
@@ -40,4 +40,4 @@ The migration preserves existing photos, applies exact catalog matches from data
 
 ## Verification
 
-Run `npm run shopping:test` for offline checks. Set NOMI_TEST_DATABASE_URL to a dedicated PostgreSQL test database with schema creation privileges to also run the transaction test. It uses a randomly named schema and removes it after the test. Run `npm run build -- --webpack` for the production build.
+Run `yarn shopping:test` for offline checks. Set NOMI_TEST_DATABASE_URL to a dedicated PostgreSQL test database with schema creation privileges to also run the transaction test. It uses a randomly named schema and removes it after the test. Run `yarn build --webpack` for the production build.

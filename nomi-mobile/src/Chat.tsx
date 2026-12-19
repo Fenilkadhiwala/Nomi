@@ -541,6 +541,7 @@ export function Chat({
             data={rows.slice().reverse()}
             inverted
             keyExtractor={(m) => m.id}
+            keyboardDismissMode="on-drag"
             keyboardShouldPersistTaps="handled"
             onScroll={(e) => showJump(e.nativeEvent.contentOffset.y > 100)}
             scrollEventThrottle={50}

@@ -208,7 +208,12 @@ ${
 
     const message = userMessage.trim();
 
-    if (!message) {
+    // A cart assignment is a one-time instruction, even when written as a
+    // fragment. The extractor may see saved preferences, but those alone
+    // must never authorize a new memory operation.
+    const memorySignal =
+      /\b(?:remember|forget|save|saved|preferences?|prefer|favo[u]?rite|usually|always|every time|from now on|memories|memory|know about me|i (?:really )?(?:like|love|hate|dislike|avoid|don't like|do not like))\b/i;
+    if (!memorySignal.test(message.replaceAll("’", "'"))) {
       return {
         operations: [],
         requestType: "none",

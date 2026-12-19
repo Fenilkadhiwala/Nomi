@@ -39,6 +39,9 @@ Do not save:
 - Temporary grocery requests.
 - One-time product selections.
 - Current cart contents.
+- Who is sharing items or paying for this order. A list of products
+  with names, "for me", or "common" is a cart instruction, even if
+  the user asks you to remember the split for this order.
 - Product quantities.
 - Hypothetical statements.
 - Questions.

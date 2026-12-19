@@ -233,29 +233,189 @@ export function resolveSplitMembers(
   members: Member[],
   user: number,
 ) {
+  if (/\band\s*$|[,&]\s*$/i.test(names)) return undefined;
   const ids = new Set<number>();
+  const named = (name: string) =>
+    members.filter((m) => {
+      if (["me", "myself", "i"].includes(name)) return m.id === user;
+      const full = m.name.toLowerCase().trim().replace(/\s+/g, " ");
+      return full === name || full.split(" ")[0] === name;
+    });
   for (const name of names
     .trim()
     .toLowerCase()
     .replace(/\s+/g, " ")
     .split(/\s*(?:,|\band\b|&)\s*/)
     .filter(Boolean)) {
-    const matches = members.filter((m) => {
-      if (["me", "myself", "i"].includes(name)) return m.id === user;
-      const full = m.name.toLowerCase().trim().replace(/\s+/g, " ");
-      return full === name || full.split(" ")[0] === name;
-    });
+    const matches = named(name);
+    // Only repair a missing "n" between two unambiguous group members.
+    // Never fuzzy-match a person's name or override a real name.
+    if (!matches.length && name.includes(" ad ") && !named("ad").length) {
+      const pair = name.split(" ad ").map(named);
+      if (
+        pair.length !== 2 ||
+        pair.some((p) => p.length !== 1) ||
+        pair[0][0].id === pair[1][0].id
+      )
+        return undefined;
+      for (const [m] of pair) ids.add(m.id);
+      continue;
+    }
     if (matches.length !== 1) return undefined;
     ids.add(matches[0].id);
   }
-  return ids.size ? [...ids] : undefined;
+  // Recipient order has no meaning. Keep the checkout fingerprint stable
+  // when someone repeats the same correction with names reversed.
+  return ids.size ? [...ids].sort((a, b) => a - b) : undefined;
+}
+
+// Keep "A and B" together as recipients and "bread and eggs" as products.
+// A conjunction separates assignments only when both have a predicate.
+function assignmentClauses(text: string) {
+  const predicate = /\s(?:for|between|among|common|shared|personal|mine)\b/;
+  const lines = text.split(
+    /\s*;\s*|,\s*(?:and )?(?=[^,;]+?\s(?:for|between|among|common|shared|personal|mine)\b)/,
+  );
+  return lines.flatMap((line) => {
+    const parts: string[] = [];
+    for (const fragment of line.split(/\s*(?:,\s*(?:and )?|\band\b|&)\s*/)) {
+      const previous = parts.at(-1);
+      if (previous && (!predicate.test(previous) || !predicate.test(fragment)))
+        parts[parts.length - 1] += " and " + fragment;
+      else parts.push(fragment);
+    }
+    return parts;
+  });
+}
+
+function allocationListText(text: string) {
+  return allocationText(text.replace(/[,; ]*\r?\n\s*|\.\s+/g, "; "));
+}
+
+function parseAssignments(text: string) {
+  const assignments: { terms: string[]; names: string }[] = [];
+  for (const part of assignmentClauses(text)) {
+    const match = part.match(
+      /^(?:(?:just|only|the|split) )*(.+?) (?:is |are |should be )?(?:just |only )?(?:in )?(?:(common|shared|personal|mine)|(?:for|between|among) (.+))$/,
+    );
+    if (!match) return null;
+    const terms = match[1]
+      .split(" and ")
+      .map((s) => termKey(s.replace(/^the /, "")));
+    if (
+      terms.some(
+        (term) =>
+          !term ||
+          /\b(?:or|for|common|shared|between|among|everyone|everything|all)\b/.test(
+            term,
+          ),
+      )
+    )
+      return null;
+    const names = match[2]
+      ? /^(?:mine|personal)$/.test(match[2])
+        ? "me"
+        : "everyone"
+      : match[3].replace(/^only | only$/g, "");
+    assignments.push({ terms, names });
+  }
+  return assignments;
+}
+
+// A list of assignments changes only the listed products.
+function listedAllocations(text: string) {
+  const t = allocationListText(text);
+  if (
+    /[?:]|\b(?:if|unless|not|never|don't|dont|except|tomorrow|always|usually|prefer|preferences?|remember|forget|save|orders?|cart|bills?|expenses?|payments?|pay|paid|recipes?|options|guys|anyone|should we|what|who|how|why|when|where|add|remove|buy|find|show|search)\b/.test(
+      t,
+    ) ||
+    /^(?:make|mark|split|share|common|is|are|do|does|can|could|would|should|i|we|you|thanks?|hey|hi)\b/.test(
+      t,
+    )
+  )
+    return null;
+
+  const exceptions = parseAssignments(t);
+  if (!exceptions) return null;
+  if (exceptions.length > 1 || exceptions[0].terms.length > 1)
+    return { kind: "cart_split", onlyListed: true, exceptions } as const;
+  const [{ terms, names }] = exceptions;
+  return itemSplitCommand(t) ?? itemSplitCommand(terms[0] + " is for " + names);
+}
+
+// Resolve the group default before looking for "in <names> share". Consume
+// only the default itself so extra instructions still need to be validated.
+function normalizeGroupSplit(text: string) {
+  return text
+    .replace(
+      /\b(?:all (?:the )?(?:other|remaining) (?:items|groceries)|(?:the )?rest of (?:the |our )?(?:items|groceries|cart))\b/g,
+      "everything else",
+    )
+    .replace(
+      /\b(among|between|with|by|for) (?:all of us|everybody)\b/g,
+      "$1 everyone",
+    )
+    .replace(
+      /\b(?:in(?:to)? |under |on |for )?(?:the |a |our )?common (?:split|share)\b/g,
+      "common",
+    )
+    .replace(
+      /\b(?:split|share) (everything(?: else)?|(?:the )?rest|all items) (?=equally\b|evenly\b|(?:among|between|with) everyone\b)/g,
+      "$1 split ",
+    )
+    .replace(/\b(equally|evenly) (split|shared)\b/g, "$2 $1")
+    .replace(
+      /\b(everything(?: else)?|(?:the )?rest|all items) (?:is |are |should be |goes |go )?(?:in common|(?:split|shared) (?:(?:equally |evenly )?(?:by|among|between|with) everyone|equally|evenly))\b/g,
+      "$1 is common",
+    );
+}
+
+// Strip discourse markers before deciding whether a comma introduces a
+// grocery list or a correction. Never apply this to payment or deletion.
+function requestBody(text: string) {
+  return text.replace(
+    /^(?:(?:@?nomi|hey|hi|please|okay|ok|so|sorry|my bad|actually|wait|oops|on second thought|i meant|i mean|thanks|thank you|and)\b[\s,.:;!—-]+)+/,
+    "",
+  ).trim();
+}
+
+function allocationText(text: string) {
+  return normalizeGroupSplit(requestBody(text.replaceAll("’", "'").replace(/\s+/g, " ")))
+    .replace(/(?:[, ]+(?:okay|ok|please|@?nomi))+[?!.]*$/, "")
+    .replace(/^(?:can|could|would) you (?:please )?(.+?)\??$/, "$1")
+    .replace(/^(?:just )?(make|mark|set|keep|put) (?:the |this |our |my )?(?:entire |whole |group )?(?:order|cart|basket) /, "$1 everything ")
+    .replace(/^(?:just )?(make|mark|set|keep|put) (?:it all|all of it|all of them) /, "$1 everything ")
+    .replace(/^just (?=(?:make|mark|set|keep|put|split|share) )/, "")
+    .replace(/[, ]+(?:so )?(?:please )?split (?:it )?accordingly$/, "")
+    .replace(
+      /^not everything(?:'s)?(?: is)? (?:in )?common[,; ]+(?=.+\b(?:the rest|everything (?:is )?else)\b)/,
+      "",
+    )
+    .replace(
+      /^put (.+?) (?:in|on|into) (.+?) (?:share|account|portion)$/,
+      "$1 is in $2 share",
+    )
+    .replace(/^([^,;]+?) (?:will|should) share (.+)$/, "$2 is for $1")
+    .replace(/\beverything is else\b/, "everything else is")
+    .replace(
+      /\b(?:is|are|will be|should be|goes?) (?:only )?in (?!between )([^,;]+?)(?:'s)? (?:share|split|portion|account)\b/g,
+      "is for $1",
+    )
+    .replace(/\b(?:will be|goes?|should be|are) (?:only )?for\b/g, "is for")
+    .replace(/'s (?=and |& )/g, " ")
+    .trim();
 }
 
 function itemSplitCommand(text: string) {
-  const request = text
-    .replace(/\s+/g, " ")
-    .replace(/^(?:can|could|would) you (?:please )?(.+?)\??$/, "$1")
-    .replace(/^(?:please )?(?:remember to |make sure to )?/, "");
+  const normalized = allocationText(text).replace(
+    /^(?:please )?(?:remember to |make sure to )?/,
+    "",
+  );
+  // Only an explicit assignment can override the normal negation guard.
+  const optOut = normalized.match(
+    /^i (?:will not|won't|don't|do not|can't|cannot) (?:have|eat|use|want) ([^,;]+?)[, ]+so (?:that|it)(?:'s| is) (?:only )?for (.+)$/,
+  );
+  const request = optOut ? optOut[1] + " is for " + optOut[2] : normalized;
   if (
     /\b(?:don't|dont|never|not|unless|if|except|orders?|expenses?|bills?|payments?|repayments?|always|every time)\b|\?/.test(
       request,
@@ -267,14 +427,19 @@ function itemSplitCommand(text: string) {
   );
   if (
     !explicit &&
-    /^(?:add|buy|remove|find|show|is|why|how|who|what)\b/.test(request)
+    /^(?:add|buy|remove|find|show|is|are|was|why|how|who|what|should|can|could|would|do|does|did|maybe)\b/.test(
+      request,
+    )
   )
     return null;
   const correction = request.match(
-    /^(?:[^,]+,\s*(?=this ))?((?:this |the )?[^,]+?) is (?:only )?(for) (.+)$/,
+    /^(?:[^,]+,\s*(?=this ))?((?:this |the )?[^,]+?) (?:is|are|will be|should be) (?:only )?(?:in )?(for|between|among) (.+)$/,
   );
   const match = explicit ?? correction;
-  if (!match || (!explicit && !/\b(?:me|myself|everyone)\b/.test(match[3])))
+  if (
+    !match ||
+    /^(?:this |the |our |my )?(?:cart|everything|all|rest)$/.test(match[1])
+  )
     return null;
   const term = termKey(
     match[1].replace(/^(?:the|this|that) (?!(?:one|item)$)/, ""),
@@ -287,16 +452,23 @@ function itemSplitCommand(text: string) {
     term,
     names,
     includeSender: match[2] === "with",
+    ...(optOut ? { excludeSender: true } : {}),
+    ...(!explicit && match[2] === "for" ? { assignment: true } : {}),
   } as const;
 }
 
 // Parse the whole instruction before changing any cart lines. In particular,
 // an exception without recipients must never fall back to sharing everything.
 export function cartSharing(text: string) {
-  const t = text
-    .replace(/\s+/g, " ")
-    .replace(/[, ]+(?:okay|ok|please)\??$/, "")
-    .trim();
+  const t = allocationListText(text)
+    .replace(
+      /^(?:(?:this|the|our|my) )?(?:(?:entire|whole|group) )?(?:order|cart|basket) (?=(?:is |should be )?(?:for )?(?:in )?(?:common|shared|for everyone)\b)/,
+      "everything ",
+    )
+    .replace(
+      /^(?:split|share) (?:the |our |this )?(?:whole |entire )?(?:order|cart|basket|everything) (?:equally|evenly)(?: (?:among|between|with) everyone)?$/,
+      "everything is common",
+    );
   if (
     /\b(?:not|never|don't|dont|if|unless|why|should we|what|order|expense|tomorrow)\b|\?/.test(
       t,
@@ -304,7 +476,7 @@ export function cartSharing(text: string) {
   )
     return null;
   const scope =
-    /(?:^|[ ,;.])(?:(?:make|mark|set|keep) )?(everything(?: else)?|all(?: (?:these|the))?(?: items| groceries)?|the rest|rest|these|the whole cart)(?: in (?:the |our |my )?cart)?(?: is| are| should be| as)? (?:for )?(?:common|shared(?: with everyone)?|for everyone)\b/;
+    /(?:^|[ ,;.])(?:(?:make|mark|set|keep|put) )?(everything(?: else)?|all(?: (?:these|the))?(?: items| groceries)?|the rest|rest|these|the whole cart)(?: in (?:the |our |my )?cart)?(?: is| are| should be| as| goes| go)? (?:for |in )?(?:common|shared(?: with everyone)?|for everyone)\b/;
   const m = scope.exec(t);
   if (!m) return null;
   const before = t
@@ -326,30 +498,20 @@ export function cartSharing(text: string) {
     .replace(/^for /, "");
   if (!clause && (before || after || /else|rest/.test(m[1])))
     return clarification;
-  const exceptions: { terms: string[]; names: string }[] = [];
-  if (clause) {
-    for (const part of clause.split(
-      /\s*;\s*|,\s*(?=[^,;]+? (?:are |is )?(?:for|between) )/,
-    )) {
-      const match = part.match(
-        /^(?:(?:just|only|the|split) )*(.+?) (?:are |is |should be )?(?:only |just )?(?:in )?(?:for|between|among) (.+)$/,
-      );
-      if (!match) return clarification;
-      const terms = match[1]
-        .split(/\s*(?:,|&|\band\b)\s*/)
-        .map((s) => termKey(s.replace(/^the /, "")));
-      if (terms.some((s) => !s)) return clarification;
-      exceptions.push({ terms, names: match[2].replace(/^only | only$/g, "") });
-    }
-  }
+  const exceptions = clause ? parseAssignments(clause) : [];
+  if (!exceptions) return clarification;
   return { kind: "cart_split", exceptions } as const;
 }
 
 // Short grocery lists are read-only searches until the sender picks products.
 // A trailing shared instruction applies to this list, not unrelated cart lines.
 export function groceryList(message: string) {
-  const raw = commandText(message);
-  const parts = raw.split(
+  const raw = requestBody(commandText(message));
+  // A trailing sharing plan doesn't make command words into products.
+  if (/\b(?:make|mark|set|keep|put|split|share|sorry|nomi|please|don't|dont|never|not|unless|if|would|could|can|should|redo|change|update|switch|move|leave|assign|correct|wait|oops|guys)\b/.test(
+    raw.split(/\b(?:everything|all items|all these)\b/, 1)[0],
+  )) return null;
+  const parts = normalizeGroupSplit(raw).split(
     /(?:[,;.\n]\s*|\s+)(?=(?:everything|all items|all these) (?:is |are )?(?:for )?common\b)/,
   );
   const plan = parts.length === 2 ? cartSharing(parts[1]) : null;
@@ -365,7 +527,7 @@ export function groceryList(message: string) {
     return null;
   const list = parts[0].replace(/^add /, "").replace(/[,;.\s]+$/, "");
   if (
-    /\b(?:between|for|except|only|shared|common|cart|remove|delete|split)\b/.test(
+    /\b(?:between|among|for|except|only|share|shared|portion|account|common|cart|remove|delete|split)\b/.test(
       list,
     )
   )
@@ -390,9 +552,13 @@ export function groceryList(message: string) {
 
 export function checkoutCommand(message: string) {
   const t = commandText(message).replaceAll("’", "'");
-  if (groceryList(t)?.plan) return null;
   const sharingPlan = cartSharing(t);
-  if (sharingPlan) return sharingPlan;
+  if (sharingPlan) {
+    // A complete allocation wins over a speculative product list. Preserve
+    // "bread, eggs, everything common" as a search for new products.
+    if ("error" in sharingPlan && groceryList(t)?.plan) return null;
+    return sharingPlan;
+  }
   if (
     /^(?:done[, ]+)?(?:(?:can|could|would) you )?(?:please )?(?:just )?(?:show(?: me)?|list|view|display|open|what's in|what is in|what do we have in|check) (?:(?:all )?(?:the )?items in )?(?:(?:the|my|our|current|group) )*cart(?: items| contents)?(?: please)?\??$/.test(
       t,
@@ -416,7 +582,7 @@ export function checkoutCommand(message: string) {
       cents: Number(report[2]) * 100 + Number((report[3] ?? "").padEnd(2, "0")),
       order: report[4] ? Number(report[4]) : undefined,
     } as const;
-  const sharing = itemSplitCommand(t);
+  const sharing = listedAllocations(t) ?? itemSplitCommand(t);
   if (sharing) return sharing;
   const change = t.match(
     /^(?:make|mark) (?:the )?([a-z0-9% -]+?) (?:as )?(common|personal)$/,
@@ -471,6 +637,23 @@ export function checkoutCommand(message: string) {
     return {
       kind: "split",
       order: match[1] ? Number(match[1]) : undefined,
+    } as const;
+  // Do not send an unresolved allocation to a general chat agent that
+  // cannot persist it. Ask for specifics without touching an existing review.
+  const allocation = allocationText(t);
+  if (
+    !/\b(?:orders? #?\d+|past|last|previous|expenses?|bills?|payments?|if|never|don't|not|what|why|how|who|should we)\b/.test(
+      allocation,
+    ) &&
+    (/^(?:split|share) (?:this|that|it|the cart|our cart|the order|this order)\b/.test(
+      allocation,
+    ) ||
+      (/^(?:split|reassign|redistribute)\b/.test(allocation) &&
+        !/\?$/.test(allocation)))
+  )
+    return {
+      kind: "cart_split",
+      error: "No cart change. Which items should be shared, and by whom?",
     } as const;
   return null;
 }
