@@ -2,7 +2,8 @@ import "server-only";
 
 import argon2 from "argon2";
 import { SignJWT, jwtVerify, type JWTPayload } from "jose";
-import { cookies } from "next/headers";
+import { isMobile, bearer } from "./client-session";
+import { cookies, headers } from "next/headers";
 import { randomUUID } from "node:crypto";
 import { pool } from "../db/pool";
 
@@ -49,7 +50,7 @@ export async function verifyPassword(hash: string, password: string) {
   }
 }
 
-export async function createSession(userId: number) {
+export async function createSession(userId: number, mobile = false) {
   const sessionId = randomUUID();
 
   const expiresAt = new Date(Date.now() + SESSION_SECONDS * 1000);
@@ -72,7 +73,7 @@ export async function createSession(userId: number) {
     .setIssuedAt()
     .setExpirationTime(`${SESSION_SECONDS}s`)
     .setIssuer("nomi")
-    .setAudience("nomi-web")
+    .setAudience(mobile ? "nomi-mobile" : "nomi-web")
     .sign(jwtKey);
 
   return token;
@@ -80,12 +81,13 @@ export async function createSession(userId: number) {
 
 export async function verifySessionToken(
   token: string,
+  mobile = false,
 ): Promise<SessionPayload | null> {
   try {
     const { payload } = await jwtVerify(token, jwtKey, {
       algorithms: ["HS256"],
       issuer: "nomi",
-      audience: "nomi-web",
+      audience: mobile ? "nomi-mobile" : "nomi-web",
     });
 
     if (!payload.sub || typeof payload.sid !== "string") {
@@ -99,12 +101,15 @@ export async function verifySessionToken(
 }
 
 export async function getSession() {
-  const cookieStore = await cookies();
-  const token = cookieStore.get(COOKIE_NAME)?.value;
+  const incoming = await headers();
+  const mobile = isMobile(incoming);
+  const token = mobile
+    ? bearer(incoming)
+    : (await cookies()).get(COOKIE_NAME)?.value;
 
   if (!token) return null;
 
-  const payload = await verifySessionToken(token);
+  const payload = await verifySessionToken(token, mobile);
 
   if (!payload) return null;
 

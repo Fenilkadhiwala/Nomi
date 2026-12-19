@@ -1,3 +1,4 @@
+import { isMobile } from "@/src/lib/auth/client-session";
 import { ApiError, handleApiError } from "@/src/lib/api/api-error";
 
 import {
@@ -106,7 +107,14 @@ export async function POST(request: NextRequest) {
 
     const user = result.rows[0];
 
-    const token = await createSession(user.id);
+    const mobile = isMobile(request.headers);
+    const token = await createSession(user.id, mobile);
+    if (mobile) {
+      return NextResponse.json(
+        { success: true, user: { id: user.id, name: user.name, email: user.email }, token },
+        { status: 201, headers: { "Cache-Control": "no-store" } },
+      );
+    }
 
     const response = NextResponse.json(
       {

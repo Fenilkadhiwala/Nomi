@@ -2,20 +2,10 @@ import "server-only";
 
 import { NextRequest, NextResponse } from "next/server";
 
+import { requestAllowed } from "./client-session";
+
 export function verifyRequestOrigin(request: NextRequest): boolean {
-  const origin = request.headers.get("origin");
-
-  const expectedOrigin = process.env.APP_ORIGIN;
-
-  if (!origin || !expectedOrigin) {
-    return false;
-  }
-
-  try {
-    return new URL(origin).origin === new URL(expectedOrigin).origin;
-  } catch {
-    return false;
-  }
+  return requestAllowed(request.headers, process.env.APP_ORIGIN);
 }
 
 export function forbiddenOriginResponse() {

@@ -1,3 +1,4 @@
+import { isMobile } from "@/src/lib/auth/client-session";
 import { ApiError, handleApiError } from "@/src/lib/api/api-error";
 
 import {
@@ -63,15 +64,20 @@ export async function POST(request: NextRequest) {
 
     const { email, password } = parsed.data;
 
-    const allowed = await checkAuthRateLimit(`login:${email}`, 5, 15);
+    const mobile = isMobile(request.headers);
+    const allowed = await checkAuthRateLimit(
+      mobile ? `mobile-login:${email}` : `login:${email}`,
+      5,
+      15,
+    );
 
-    // if (!allowed) {
-    //   throw new ApiError(
-    //     429,
-    //     "RATE_LIMITED",
-    //     "Too many login attempts. Please try again later.",
-    //   );
-    // }
+    if (mobile && !allowed) {
+      throw new ApiError(
+        429,
+        "RATE_LIMITED",
+        "Too many login attempts. Please try again later.",
+      );
+    }
 
     const result = await pool.query<DatabaseUser>(
       `SELECT id, name, email, password_hash
@@ -101,7 +107,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const token = await createSession(user.id);
+    const token = await createSession(user.id, mobile);
+    if (mobile) {
+      return NextResponse.json(
+        { success: true, user: { id: user.id, name: user.name, email: user.email }, token },
+        { status: 200, headers: { "Cache-Control": "no-store" } },
+      );
+    }
 
     const response = NextResponse.json({
       success: true,

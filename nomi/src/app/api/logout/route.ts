@@ -1,3 +1,4 @@
+import { isMobile } from "@/src/lib/auth/client-session";
 import {
   COOKIE_NAME,
   getSession,
@@ -33,6 +34,8 @@ export async function POST(request: NextRequest) {
     const response = NextResponse.json({
       message: "Logged out successfully",
     });
+
+    if (isMobile(request.headers)) return response;
 
     response.cookies.set(COOKIE_NAME, "", {
       ...sessionCookieOptions(),
