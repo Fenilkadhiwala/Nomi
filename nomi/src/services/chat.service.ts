@@ -1,3 +1,5 @@
+import { after } from "next/server";
+import { pushChat } from "./chat-push";
 import { getCompiledGraph } from "../lib/graph/graph";
 
 import { pool } from "../lib/db/pool";
@@ -61,6 +63,8 @@ async function publishMessage(
   threadId: string,
   message: MessageRow,
 ): Promise<void> {
+  const delivery = pushChat(getGroupId(threadId), message);
+  after(() => delivery);
   try {
     await pusherServer.trigger(
       `private-household-${threadId}`,

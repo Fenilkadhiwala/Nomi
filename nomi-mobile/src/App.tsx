@@ -1,3 +1,4 @@
+import { useChatPush } from "./push";
 import {
   GlassView,
   isGlassEffectAPIAvailable,
@@ -261,6 +262,7 @@ function HomeScreen(p: HomeProps) {
     close();
     if (panel !== "create") void refresh();
   };
+  useChatPush(p.profile.user.id, restored, select);
   useEffect(() => {
     const back = BackHandler.addEventListener("hardwareBackPress", () => {
       if (tab === "Chat") return false;

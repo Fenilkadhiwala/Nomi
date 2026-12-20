@@ -1,0 +1,74 @@
+import { useEffect, useRef } from "react";
+import { AppState, Platform } from "react-native";
+import Constants from "expo-constants";
+import * as Notifications from "expo-notifications";
+import { api } from "./api";
+
+export function useChatPush(
+  userId: number,
+  ready: boolean,
+  select: (id: number) => void,
+) {
+  const navigate = useRef(select);
+  useEffect(() => {
+    navigate.current = select;
+  }, [select]);
+  useEffect(() => {
+    if (!ready || Platform.OS === "web" || Constants.appOwnership === "expo")
+      return;
+    let active = true,
+      busy = false;
+    async function register(prompt = false) {
+      if (busy || !active) return;
+      busy = true;
+      try {
+        if (Platform.OS === "android")
+          await Notifications.setNotificationChannelAsync("messages", {
+            name: "Messages",
+            importance: Notifications.AndroidImportance.HIGH,
+            sound: "default",
+          });
+        let permission = await Notifications.getPermissionsAsync();
+        if (prompt && permission.status === "undetermined")
+          permission = await Notifications.requestPermissionsAsync();
+        const token = permission.granted
+          ? (
+              await Notifications.getExpoPushTokenAsync({
+                projectId: Constants.expoConfig?.extra?.eas?.projectId,
+              })
+            ).data
+          : null;
+        if (active) await api("push-token", { token });
+      } catch {
+        console.warn("Unable to register chat notifications");
+      } finally {
+        busy = false;
+      }
+    }
+    const tapped = (response: Notifications.NotificationResponse) => {
+      const data = response.notification.request.content.data;
+      Notifications.clearLastNotificationResponse();
+      if (
+        Number(data.userId) === Number(userId) &&
+        typeof data.groupId === "number" &&
+        Number.isSafeInteger(data.groupId)
+      )
+        navigate.current(data.groupId);
+    };
+    const listener =
+      Notifications.addNotificationResponseReceivedListener(tapped);
+    const initial = Notifications.getLastNotificationResponse();
+    if (initial) tapped(initial);
+    const rotation = Notifications.addPushTokenListener(() => void register());
+    const resume = AppState.addEventListener("change", (state) => {
+      if (state === "active") void register();
+    });
+    void register(true);
+    return () => {
+      active = false;
+      listener.remove();
+      rotation.remove();
+      resume.remove();
+    };
+  }, [ready, userId]);
+}

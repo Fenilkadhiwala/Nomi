@@ -32,7 +32,9 @@
     "react-native": "0.88.2",
     "react-native-safe-area-context": "~5.11.1",
     "react-native-svg": "15.16.0",
-    "react-native-web": "~0.21.4"
+    "react-native-web": "~0.21.4",
+    "expo-constants": "~58.0.16",
+    "expo-notifications": "~58.1.12"
   },
   "devDependencies": {
     "@types/react": "^19.2.0",
