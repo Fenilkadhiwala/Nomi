@@ -1,10 +1,13 @@
 import { pool } from "../lib/db/pool";
+import { ensurePushDeviceSchema } from "../lib/push/devices";
 
 export async function pushChat(
   groupId: number,
   message: { sender_id: string; role: string; content: string },
 ) {
   try {
+    await ensurePushDeviceSchema();
+
     const sender = message.role === "user" ? Number(message.sender_id) : null;
     const { rows } = await pool.query<{
       token: string;
@@ -62,7 +65,7 @@ export async function pushChat(
         }
       }
     }
-  } catch {
-    console.warn("Chat push delivery failed");
+  } catch (error) {
+    console.error("Chat push delivery failed", error);
   }
 }

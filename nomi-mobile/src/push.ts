@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { AppState, Platform } from "react-native";
+import { Alert, AppState, Linking, Platform } from "react-native";
 import Constants from "expo-constants";
 import * as Notifications from "expo-notifications";
 import { api } from "./api";
@@ -17,7 +17,9 @@ export function useChatPush(
     if (!ready || Platform.OS === "web" || Constants.appOwnership === "expo")
       return;
     let active = true,
-      busy = false;
+      busy = false,
+      permissionAlertShown = false,
+      registrationAlertShown = false;
     async function register(prompt = false) {
       if (busy || !active) return;
       busy = true;
@@ -31,6 +33,22 @@ export function useChatPush(
         let permission = await Notifications.getPermissionsAsync();
         if (prompt && permission.status === "undetermined")
           permission = await Notifications.requestPermissionsAsync();
+
+        if (!permission.granted && prompt && !permissionAlertShown) {
+          permissionAlertShown = true;
+          Alert.alert(
+            "Turn on Nomi notifications",
+            "Allow notifications in iPhone Settings so messages can arrive while Nomi is closed.",
+            [
+              { text: "Not now", style: "cancel" },
+              {
+                text: "Open Settings",
+                onPress: () => void Linking.openSettings(),
+              },
+            ],
+          );
+        }
+
         const token = permission.granted
           ? (
               await Notifications.getExpoPushTokenAsync({
@@ -39,8 +57,15 @@ export function useChatPush(
             ).data
           : null;
         if (active) await api("push-token", { token });
-      } catch {
-        console.warn("Unable to register chat notifications");
+      } catch (error) {
+        console.error("Unable to register chat notifications", error);
+        if (prompt && !registrationAlertShown) {
+          registrationAlertShown = true;
+          Alert.alert(
+            "Notifications could not be activated",
+            "Check your connection, then reopen Nomi to try again.",
+          );
+        }
       } finally {
         busy = false;
       }
@@ -49,6 +74,7 @@ export function useChatPush(
       const data = response.notification.request.content.data;
       Notifications.clearLastNotificationResponse();
       if (
+        data &&
         Number(data.userId) === Number(userId) &&
         typeof data.groupId === "number" &&
         Number.isSafeInteger(data.groupId)

@@ -63,8 +63,7 @@ async function publishMessage(
   threadId: string,
   message: MessageRow,
 ): Promise<void> {
-  const delivery = pushChat(getGroupId(threadId), message);
-  after(() => delivery);
+  after(() => pushChat(getGroupId(threadId), message));
   try {
     await pusherServer.trigger(
       `private-household-${threadId}`,

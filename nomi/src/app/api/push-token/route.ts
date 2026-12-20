@@ -1,11 +1,15 @@
 import { getSession } from "@/src/lib/auth/auth";
 import { isMobile } from "@/src/lib/auth/client-session";
 import { pool } from "@/src/lib/db/pool";
+import { ensurePushDeviceSchema } from "@/src/lib/push/devices";
 
 export async function POST(request: Request) {
   const session = isMobile(request.headers) && (await getSession());
   if (!session)
     return Response.json({ error: "Unauthorized" }, { status: 401 });
+
+  await ensurePushDeviceSchema();
+
   const token = (await request.json().catch(() => null))?.token;
   if (token === null) {
     await pool.query(
@@ -38,5 +42,5 @@ export async function POST(request: Request) {
       client.release();
     }
   }
-  return Response.json({ ok: true });
+  return Response.json({ ok: true, registered: token !== null });
 }
