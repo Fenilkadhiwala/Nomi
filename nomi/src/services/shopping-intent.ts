@@ -108,10 +108,86 @@ export function cookingQuestion(message: string) {
   );
 }
 
+// Only infer boundaries when every word belongs to a recognized grocery.
+// Prefer the longest phrase so "garlic bread" stays one product.
+const staples = new Set(
+  `milk milks bread breads eggs egg butter yogurt cheese paneer curd cream
+onion onions tomato tomatoes potato potatoes carrot carrots cabbage cauliflower broccoli
+spinach cucumber cucumbers pepper peppers garlic ginger cilantro coriander lemon lemons
+apple apples banana bananas orange oranges grapes mango mangoes avocado avocados
+rice dal lentils flour atta oil salt sugar tea coffee water juice pasta oats cereal
+beans peas corn mushroom mushrooms tofu chicken fish honey jam biscuits`.split(
+    /\s+/,
+  ),
+);
+const phrases = new Set([
+  "ginger garlic paste",
+  "ginger paste",
+  "garlic paste",
+  "garlic bread",
+  "bread flour",
+  "almond milk",
+  "oat milk",
+  "soy milk",
+  "whole milk",
+  "coconut milk",
+  "chocolate milk",
+  "milk powder",
+  "red onions",
+  "red onion",
+  "white onions",
+  "yellow onions",
+  "green onions",
+  "cherry tomatoes",
+  "roma tomatoes",
+  "sweet potatoes",
+  "bell peppers",
+  "black pepper",
+  "green tea",
+  "orange juice",
+  "peanut butter",
+  "cream cheese",
+  "sour cream",
+  "heavy cream",
+  "olive oil",
+  "coconut oil",
+  "brown bread",
+  "white bread",
+  "whole wheat bread",
+  "basmati rice",
+  "brown rice",
+  "rice flour",
+  "tomato paste",
+  "tomato sauce",
+  "tomato juice",
+  "green beans",
+  "sweet corn",
+  "ice cream",
+]);
+const amount =
+  /^(?:[1-9]\d{0,2}|one|two|three|four|five|six|seven|eight|nine|ten)$/;
+function groceryParts(part: string): string[] {
+  const tokens = part.trim().split(/\s+/);
+  if (tokens.length > 60) return [part];
+  const result: string[] = [];
+  for (let i = 0; i < tokens.length;) {
+    const start = i;
+    if (amount.test(tokens[i])) i++;
+    const length = [3, 2].find(
+      (n) =>
+        i + n <= tokens.length && phrases.has(tokens.slice(i, i + n).join(" ")),
+    );
+    if (!length && !staples.has(tokens[i])) return [part];
+    i += length ?? 1;
+    result.push(tokens.slice(start, i).join(" "));
+  }
+  return result.length > 1 ? result : [part];
+}
+
 export function freshAdd(message: string) {
   const text = commandText(message);
   return (
-    /^(?:can you |could you )?(?:please )?add\s+/.test(text) ||
+    /^(?:can you |could you )?(?:please )?(?:also )?add\s+/.test(text) ||
     /^common(?:\s*:|\s+\w+)/.test(text)
   );
 }
@@ -119,7 +195,7 @@ export function parseAdd(message: string, members: Member[], user: number) {
   if (!freshAdd(message)) return null;
   let body = commandText(message)
     .replace(/^(?:can you|could you) (.+)\?$/, "$1")
-    .replace(/^(?:can you |could you )?(?:please )?add\s+/, "")
+    .replace(/^(?:can you |could you )?(?:please )?(?:also )?add\s+/, "")
     .replace(/\s+to (?:the |my |our )?(?:group )?cart$/, "");
   const commonList = /^common\s*:/i.test(body);
   if (commonList) {
@@ -176,6 +252,7 @@ export function parseAdd(message: string, members: Member[], user: number) {
   const items = body
     .split(/\s*(?:,|\band\b|&)\s*/)
     .filter(Boolean)
+    .flatMap(groceryParts)
     .map((part) => {
       const count = part.match(
         /^(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:(?:x|of)\s+)?/,
@@ -347,6 +424,11 @@ function listedAllocations(text: string) {
 // only the default itself so extra instructions still need to be validated.
 function normalizeGroupSplit(text: string) {
   return text
+    .replace(
+      /^(?:split|share) (?:everything|all(?: the)? (?:items|groceries)|(?:the |our )?(?:whole |entire )?(?:cart|basket))(?: in (?:the |our )?cart)? (?:in common(?: equally| evenly)?|(?:equally|evenly) in common|(?:equally|evenly)(?: (?:among|between|with) (?:everyone|all of us))?|(?:among|between|with) (?:everyone|all of us)(?: equally| evenly)?)$/,
+      "everything is common",
+    )
+    .replace(/^(everything|all items)(?: is| are)? (?:in common|common|shared) (?:equally|evenly)$/, "everything is common")
     .replace(
       /\b(?:all (?:the )?(?:other|remaining) (?:items|groceries)|(?:the )?rest of (?:the |our )?(?:items|groceries|cart))\b/g,
       "everything else",
@@ -545,11 +627,17 @@ export function groceryList(message: string) {
     )
   )
     return null;
-  if (!/[,\n]/.test(list) && !plan) return null;
+  if (
+    !/[,\n]/.test(list) &&
+    !plan &&
+    groceryParts(list.replace(/\s+and\s+/g, " ")).length < 2
+  )
+    return null;
   const terms = list
     .split(/[,\n]+|\s+and\s+/)
     .map((s) => s.trim())
-    .filter(Boolean);
+    .filter(Boolean)
+    .flatMap(groceryParts);
   if (
     terms.length < 2 ||
     terms.length > 12 ||

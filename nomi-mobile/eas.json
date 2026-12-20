@@ -10,7 +10,8 @@
       },
       "android": {
         "buildType": "apk"
-      }
+      },
+      "channel": "preview"
     },
     "simulator": {
       "ios": {
@@ -18,7 +19,8 @@
       },
       "env": {
         "EXPO_PUBLIC_API_ORIGIN": "https://shopwithnomi.com"
-      }
+      },
+      "channel": "simulator"
     },
     "production": {
       "autoIncrement": true,

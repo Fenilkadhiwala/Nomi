@@ -597,3 +597,72 @@ test("only a payer question can accompany a proposed expense, never a false post
   );
   assert.equal(card.kind, "proposal");
 });
+
+test("chat edits existing cart lines by brand or product without losing splits", async (t) => {
+  const lines = [
+    "Sara Lee Artesano Bread 20 oz loaf",
+    "Deep Ginger Garlic Paste 25.5 oz",
+    "Silk Almond Milk Original 1/2 gal",
+    "Red Onions 2 lb bag",
+    "Tomato Roma per lb",
+  ].map((name, i) => ({
+    id: i + 1,
+    name,
+    owner: 7,
+    shared: i === 0,
+    memberIds: i === 0 ? [7, 8] : null,
+    unit: [429, 699, 399, 399, 197][i],
+    quantity: [2, 2, 1, 2, 1][i],
+  }));
+  let writes = 0;
+  t.mock.method(pool, "connect", async () => ({
+    release() {},
+    async query(sql: string, args: number[] = []) {
+      if (sql.includes("FROM public.household_group_members"))
+        return {
+          rows: [
+            { id: 7, name: "Fenil" },
+            { id: 8, name: "Alice" },
+          ],
+        };
+      if (sql.includes("FROM public.carts WHERE"))
+        return { rows: [{ id: 10 }] };
+      if (sql.includes("FROM public.cart_items i JOIN"))
+        return { rows: structuredClone(lines) };
+      if (sql.startsWith("UPDATE public.cart_items SET quantity")) {
+        writes++;
+        lines.find((l) => l.id === args[0])!.quantity = args[2];
+      }
+      if (sql.startsWith("DELETE FROM public.cart_items")) {
+        writes++;
+        lines.splice(
+          lines.findIndex((l) => l.id === args[0]),
+          1,
+        );
+      }
+      return { rows: [] };
+    },
+  }));
+  const graph = builder.compile();
+  const send = (message: string) =>
+    conversationContextStorage.run(ctx, () =>
+      graph.invoke({ message, senderId: "7", groupId: 4, lastResponse: "" }),
+    );
+  const bread = await send("Add two more Sara lee");
+  assert.equal(bread.cartSnapshot?.lines[0].quantity, 4);
+  assert.deepEqual(bread.cartSnapshot?.lines[0].memberIds, [7, 8]);
+  const milk = await send("Remove milk from the cart");
+  assert.equal(milk.cartSnapshot?.lines.length, 4);
+  assert.equal(
+    milk.cartSnapshot?.lines.reduce((sum, l) => sum + l.quantity * l.unit, 0),
+    4109,
+  );
+  await send("Set onions to 5");
+  await send("Remove two onions from the cart");
+  assert.equal(lines[2].quantity, 3);
+  await send("Reduce onions by 4");
+  await send("Remove milk from the cart");
+  lines.push({ ...lines[0], id: 9, name: "Another bread" });
+  assert.match((await send("Remove bread")).lastResponse, /Several/);
+  assert.equal(writes, 4);
+});

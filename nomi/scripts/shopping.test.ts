@@ -1835,3 +1835,44 @@ test("conversational allocations distinguish the speaker from named recipients",
     assert.equal(checkoutCommand(message), null, message);
   }
 });
+
+test("comma-free additions preserve quantities, multiword products and recipients", () => {
+  const order = parseAdd(
+    "Please add milk onions tomatoes and ginger garlic paste for me",
+    people,
+    3,
+  );
+  assert.deepEqual(order?.memberIds, [3]);
+  assert.deepEqual(
+    order?.items?.map((i) => i.itemHint),
+    ["milk", "onions", "tomatoes", "ginger garlic paste"],
+  );
+  assert.deepEqual(
+    parseAdd("Also add milk, onions and tomatoes.", people, 3)?.items,
+    order?.items?.slice(0, 3),
+  );
+  assert.deepEqual(parseAdd("add two almond milk 3 onions bread", people, 3)?.items, [
+    { itemHint: "almond milk", quantity: 2 },
+    { itemHint: "onions", quantity: 3 },
+    { itemHint: "bread", quantity: 1 },
+  ]);
+  assert.equal(parseAdd("add Sara Lee bread", people, 3)?.items?.length, 1);
+});
+
+test("equal sharing covers the current cart without inventing exceptions", () => {
+  for (const request of [
+    "Nomi split everything in common equally",
+    "All items in cart are shared",
+    "Split all items in the cart evenly",
+    "Share everything equally among all of us",
+  ]) {
+    assert.deepEqual(checkoutCommand(request), { kind: "cart_split", exceptions: [] });
+  }
+  for (const request of [
+    "Split everything in common equally except milk",
+    "Should we split everything in common equally?",
+    "Don't split everything in common equally",
+  ]) {
+    assert.notDeepEqual(checkoutCommand(request), { kind: "cart_split", exceptions: [] });
+  }
+});

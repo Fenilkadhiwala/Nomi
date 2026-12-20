@@ -1,3 +1,4 @@
+import { cartEdit, cartEditNode } from "./nodes/CartEditNode";
 import { replyNode } from "./nodes/ReplyNode";
 import { checkoutNode } from "./nodes/CheckoutNode";
 import { gratitudeNode, gratitudeTarget } from "./nodes/GratitudeNode";
@@ -28,6 +29,8 @@ import { memoryNode } from "./nodes/MemoryNode";
 
 export const builder = new StateGraph(GraphState)
 
+  .addNode("cart_edit", cartEditNode)
+  .addEdge("cart_edit", END)
   .addNode("reply", replyNode)
   .addEdge("reply", END)
   .addNode("gratitude", gratitudeNode)
@@ -55,6 +58,12 @@ export const builder = new StateGraph(GraphState)
     if (addressesHousemate(message)) return "classify_target";
     if (productLinks(message).length) return "links";
     if (checkoutCommand(message)) return "checkout";
+    if (
+      !clearCartRequest(message) &&
+      !commonRemoval(message) &&
+      cartEdit(message)
+    )
+      return "cart_edit";
     if (groceryList(message)) return "catalog_term";
     if (
       clearCartRequest(message) ||
