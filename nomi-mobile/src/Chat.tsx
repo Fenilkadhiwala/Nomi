@@ -324,11 +324,21 @@ function Bubble({
 }
 function Welcome({
   first,
+  group,
   send,
 }: {
   first: string;
+  group: string;
   send: (text: string) => void;
 }) {
+  const name = group.toLowerCase();
+  const ideas = /birthday|bday/.test(name)
+    ? ["birthday cake", "party pizza", "party snacks"]
+    : /31st|new year|nye|party/.test(name)
+      ? ["party pizza", "mocktails", "party snacks"]
+      : /trip|travel|vacation|camp/.test(name)
+        ? ["sandwiches", "travel snacks", "easy picnic"]
+        : ["white sauce pasta", "homemade pizza", "easy dinner"];
   return (
     <View style={[s.stack, { paddingVertical: 20 }]}>
       <Groceries height={132} />
@@ -336,32 +346,38 @@ function Welcome({
         Hi, {first}.
       </T>
       <T color={c.sub}>
-        Start your shared cart. Pick a grocery list to see options.
+        Pick an idea for {group}, get the recipe, and shop its ingredients.
       </T>
       <View style={s.wrap}>
         <Btn
           small
           tone="warm"
           icon={Sandwich}
-          onPress={() => send("bread, milk")}
+          onPress={() =>
+            send(`Give me a recipe for ${ideas[0]} and add the ingredients`)
+          }
         >
-          Add bread & milk
+          {ideas[0]}
         </Btn>
         <Btn
           small
           tone="soft"
           icon={Soup}
-          onPress={() => send("pasta, tomatoes")}
+          onPress={() =>
+            send(`Give me a recipe for ${ideas[1]} and add the ingredients`)
+          }
         >
-          Add pasta & tomatoes
+          {ideas[1]}
         </Btn>
         <Btn
           small
           icon={Utensils}
           tone="soft"
-          onPress={() => send("eggs, bananas")}
+          onPress={() =>
+            send(`Give me a recipe for ${ideas[2]} and add the ingredients`)
+          }
         >
-          Add eggs & bananas
+          {ideas[2]}
         </Btn>
       </View>
     </View>
@@ -644,6 +660,7 @@ export function Chat({
                 {!hasHistory && !sending && !error && (
                   <Welcome
                     first={profile.user.name.split(" ")[0]}
+                    group={group.name}
                     send={send}
                   />
                 )}

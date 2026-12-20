@@ -1,6 +1,11 @@
 import { streamOutcome, turnOutcome } from "@/src/lib/langchain/nomiReply";
-import { cookingQuestion } from "@/src/services/shopping-intent";
+import {
+  cookingQuestion,
+  recipeQuestion,
+  wantsRecipeIngredients,
+} from "@/src/services/shopping-intent";
 import { llm } from "@/src/lib/langchain/chat";
+import { z } from "zod";
 
 import { createGroceryAgentTool } from "@/src/tools/supervisor/GroceryAgentTool";
 
@@ -52,6 +57,75 @@ export class SupervisorAgent {
     conversationContext: ConversationContext,
     onChunk?: OnResponseChunk,
   ): Promise<SupervisorResult> {
+    if (
+      recipeQuestion(userMessage) &&
+      wantsRecipeIngredients(userMessage) &&
+      !conversationContext.memoryResult?.operations.length
+    ) {
+      const schema = z.object({
+        title: z.string().min(1).max(100),
+        servings: z.string().min(1).max(40),
+        ingredients: z
+          .array(
+            z.object({
+              grocery: z.string().min(1).max(80),
+              amount: z.string().min(1).max(60),
+            }),
+          )
+          .min(1)
+          .max(20),
+        steps: z.array(z.string().min(1).max(300)).min(1).max(12),
+      });
+      try {
+        const plan = await llm.withStructuredOutput(schema).invoke(
+          [
+            {
+              role: "system",
+              content:
+                "Create a practical home recipe in the user's language. Grocery must be a concise searchable store item without measurements, while amount contains the recipe measurement. Include ordinary essentials such as oil or salt only when genuinely needed. Never include utensils as groceries.",
+            },
+            { role: "user", content: userMessage },
+          ],
+          { signal: AbortSignal.timeout(10000) },
+        );
+        const recipe = [
+          `**${plan.title}** · ${plan.servings}`,
+          "**Ingredients**\n" +
+            plan.ingredients.map((i) => `- ${i.amount} ${i.grocery}`).join("\n"),
+          "**Method**\n" +
+            plan.steps.map((step, index) => `${index + 1}. ${step}`).join("\n"),
+        ].join("\n\n");
+        const addRequest =
+          "Add " + plan.ingredients.map((i) => i.grocery).join(", ");
+        const recipeGroceryTool = createGroceryAgentTool(
+          context,
+          [],
+          conversationContext,
+          addRequest,
+        );
+        const raw = await recipeGroceryTool.invoke({ message: addRequest });
+        const result = typeof raw === "string" ? JSON.parse(raw) : raw;
+        if (
+          !result ||
+          typeof result !== "object" ||
+          !("lastResponse" in result) ||
+          !("pendingOptions" in result) ||
+          typeof result.lastResponse !== "string" ||
+          !Array.isArray(result.pendingOptions)
+        )
+          throw new Error("Invalid recipe grocery result.");
+        const response = [recipe, formatAIResponse(result.lastResponse)]
+          .filter(Boolean)
+          .join("\n\n");
+        await onChunk?.(response);
+        return { response, pendingOptions: result.pendingOptions };
+      } catch (error) {
+        console.warn(
+          "Recipe planning unavailable",
+          error instanceof Error ? error.name : "unknown",
+        );
+      }
+    }
     // ========================================
     // Cooking questions need neither catalog operations nor a second writer.
     if (
@@ -66,6 +140,7 @@ export class SupervisorAgent {
               supervisorAgentFinalResponsePrompt,
               conversationContextInstructions,
               "Answer the current cooking question directly in the user's language. Treat history as context only. No tools ran. Do not claim to have changed the cart or checked inventory.",
+              "Give a useful recipe with ingredients and numbered steps, then ask whether the user wants you to find and add the ingredients to the group cart.",
             ].join("\n"),
           },
           {
@@ -173,6 +248,8 @@ MEMORY ROUTING RULES:
 - Memory confirmations are handled separately.
 
 - Do not expose private saved preferences.
+
+- Recipe requests that also ask to get or add ingredients must be delegated to grocery_agent with every required grocery preserved.
 `.trim();
 
     // ========================================

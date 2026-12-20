@@ -33,6 +33,46 @@ interface SessionPayload extends JWTPayload {
   sid: string;
 }
 
+interface ReceiptPayload extends JWTPayload {
+  sub: string;
+  group: number;
+  order: number;
+}
+
+export async function createReceiptToken(
+  userId: number,
+  groupId: number,
+  orderId: number,
+) {
+  return new SignJWT({ group: groupId, order: orderId })
+    .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+    .setSubject(String(userId))
+    .setIssuedAt()
+    .setExpirationTime("2m")
+    .setIssuer("nomi")
+    .setAudience("nomi-receipt")
+    .sign(jwtKey);
+}
+
+export async function verifyReceiptToken(token: string) {
+  try {
+    const { payload } = await jwtVerify(token, jwtKey, {
+      algorithms: ["HS256"],
+      issuer: "nomi",
+      audience: "nomi-receipt",
+    });
+    if (
+      !payload.sub ||
+      !Number.isSafeInteger(payload.group) ||
+      !Number.isSafeInteger(payload.order)
+    )
+      return null;
+    return payload as ReceiptPayload;
+  } catch {
+    return null;
+  }
+}
+
 export async function hashPassword(password: string) {
   return argon2.hash(password, {
     type: argon2.argon2id,

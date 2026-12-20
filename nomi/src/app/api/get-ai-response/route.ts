@@ -12,6 +12,7 @@ import {
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const chatRequestSchema = z
   .object({
@@ -139,11 +140,14 @@ export async function POST(req: NextRequest) {
               result,
             });
           } catch (error) {
-            console.error("AI response error:", error);
+            const reference = crypto.randomUUID().slice(0, 8);
+            console.error("AI response error [" + reference + "]:", error);
 
             send({
               type: "request_error",
-              message: "Failed to generate response.",
+              message:
+                "Nomi hit a temporary service problem. Please try once more. Reference: " +
+                reference,
             });
           } finally {
             if (!disconnected) {
@@ -176,11 +180,14 @@ export async function POST(req: NextRequest) {
       },
     });
   } catch (error) {
-    console.error("AI response error:", error);
+    const reference = crypto.randomUUID().slice(0, 8);
+    console.error("AI response error [" + reference + "]:", error);
 
     return NextResponse.json(
       {
-        error: "Failed to generate response.",
+        error:
+          "Nomi hit a temporary service problem. Please try once more. Reference: " +
+          reference,
       },
       { status: 500 },
     );

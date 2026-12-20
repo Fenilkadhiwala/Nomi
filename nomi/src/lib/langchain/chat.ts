@@ -7,4 +7,5 @@ export const llm = new ChatBedrockConverse({
     accessKeyId: process.env.AWS_ACCESSKEY!,
     secretAccessKey: process.env.AWS_SECRET_ACCESSKEY!,
   },
+  maxRetries: 2,
 });

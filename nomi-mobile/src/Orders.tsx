@@ -4,12 +4,14 @@ import {
   ScrollView,
   ActivityIndicator,
   RefreshControl,
+  Linking,
 } from "react-native";
 import {
   ReceiptText,
   LockKeyhole,
   ChevronDown,
   ChevronUp,
+  Download,
 } from "lucide-react-native";
 import {
   c,
@@ -35,6 +37,7 @@ import {
   type Receipt,
 } from "./shared/expense.service";
 import { cents } from "./logic";
+import { api, origin } from "./api";
 
 type Props = { shop: Controls; go: (tab: Tab) => void };
 export function Checkout({ shop, go }: Props) {
@@ -275,7 +278,9 @@ export function Order({
   const { busy, user, run } = shop;
   const [expanded, expand] = useState(open),
     [dialog, ask] = useState<Confirm>(),
-    [reported, report] = useState(false);
+    [reported, report] = useState(false),
+    [downloading, setDownloading] = useState(false),
+    [downloadError, setDownloadError] = useState("");
   const [prices, change] = useState(() =>
       o.basket.lines.map((l) => ((l.quantity * l.unit) / 100).toFixed(2)),
     ),
@@ -364,6 +369,34 @@ export function Order({
               fee={editing ? fee : o.fee}
             />
           )}
+          <Btn
+            tone="soft"
+            icon={Download}
+            busy={downloading}
+            disabled={downloading}
+            onPress={async () => {
+              setDownloadError("");
+              setDownloading(true);
+              try {
+                const result = await api<{ url: string }>(
+                  `orders/${order}/receipt`,
+                  {},
+                );
+                await Linking.openURL(origin + result.url);
+              } catch (error) {
+                setDownloadError(
+                  error instanceof Error
+                    ? error.message
+                    : "Couldn’t download this receipt.",
+                );
+              } finally {
+                setDownloading(false);
+              }
+            }}
+          >
+            Download receipt PDF
+          </Btn>
+          {!!downloadError && <T color={c.red}>{downloadError}</T>}
           {editing && (
             <>
               <Btn

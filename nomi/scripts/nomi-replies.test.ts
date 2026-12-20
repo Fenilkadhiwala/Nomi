@@ -444,7 +444,8 @@ test("new availability questions replace pending options, including on a miss, w
   const miss = await ask("Hey Nomi, do you carry missing sweets?");
   assert.deepEqual(miss.pendingOptions, []);
   assert.equal(miss.lastResponse, "No matches.");
-  assert.equal(search.mock.callCount(), 2);
+  // A catalog miss performs one additional typo-tolerant word search.
+  assert.equal(search.mock.callCount(), 3);
   assert.equal(cart.mock.callCount(), 0);
   assert.equal(browseTerm("Do you have milk in my cart?"), null);
   assert.equal(browseTerm("Do you have a recipe for paneer?"), null);

@@ -1126,6 +1126,8 @@ import {
   learnedPick,
   clearCartRequest,
   cookingQuestion,
+  recipeQuestion,
+  wantsRecipeIngredients,
   placeOrder,
 } from "../src/services/shopping-intent";
 import { shoppingCommandNode } from "../src/lib/graph/nodes/ShoppingCommandNode";
@@ -1790,6 +1792,12 @@ test("only explicit whole-cart requests authorize bulk removal", () => {
 });
 test("recipe requests do not become catalog searches", () => {
   assert.ok(cookingQuestion("Show me a paneer recipe"));
+  assert.ok(recipeQuestion("Give me the receipe of making white sauce pasta"));
+  assert.ok(
+    wantsRecipeIngredients(
+      "I want to make pizza, give me receipe and get all the ingridents",
+    ),
+  );
   assert.equal(browseTerm("Show me a paneer recipe"), null);
   assert.equal(cookingQuestion("Add milk to the cart for this recipe"), false);
 });

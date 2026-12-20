@@ -100,10 +100,27 @@ export function commonRemoval(message: string) {
 export function cookingQuestion(message: string) {
   const text = commandText(message);
   return (
-    /\b(?:recipes?|recepies?|meal plans?|dinner ideas?|how (?:do i|to|can i) (?:cook|prepare|make)|what can i (?:cook|make))\b/.test(
+    /\b(?:recipes?|recepies?|receipes?|meal plans?|dinner ideas?|how (?:do i|to|can i) (?:cook|prepare|make)|what can i (?:cook|make))\b/.test(
       text,
     ) &&
     !/\b(?:cart|add|order|buy|remove|remember|save|prices?|available|stock)\b/.test(
+      text,
+    )
+  );
+}
+
+export function recipeQuestion(message: string) {
+  const text = commandText(message);
+  return /\b(?:recipes?|recepies?|receipes?|how (?:do i|to|can i) (?:cook|prepare|make)|i (?:want|plan|need) to (?:cook|make)|making)\b/.test(
+    text,
+  );
+}
+
+export function wantsRecipeIngredients(message: string) {
+  const text = commandText(message);
+  return (
+    recipeQuestion(message) &&
+    /\b(?:add|get|buy|put|order|shop for|pick up)\b[\s\S]{0,80}\b(?:ingredients?|ingr[a-z]{4,12}|groceries|items|everything)\b|\b(?:ingredients?|ingr[a-z]{4,12}|groceries)\b[\s\S]{0,50}\b(?:cart|basket)\b/.test(
       text,
     )
   );

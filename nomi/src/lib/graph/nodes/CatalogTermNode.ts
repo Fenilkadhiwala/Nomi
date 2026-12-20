@@ -39,7 +39,7 @@ export async function catalogTermNode(state: State): Promise<Partial<State>> {
     }
     const results = await Promise.all(
       items.map(async (item) => {
-        const products = await lookupCatalogTerm(item.itemHint);
+        const products = await lookupCatalogTerm(item.itemHint, true);
         return {
           ...item,
           products,
@@ -70,7 +70,7 @@ export async function catalogTermNode(state: State): Promise<Partial<State>> {
   const search = browseTerm(state.message);
   const itemHint = search ?? termKey(standaloneTerm(state.message) ?? "");
   if (!itemHint) return { lastResponse: "" };
-  const products = await lookupCatalogTerm(itemHint);
+  const products = await lookupCatalogTerm(itemHint, true);
   if (!products.length) {
     // Unknown standalone words still need target classification. Explicit searches
     // must finish here so a miss cannot resume the previous cart operation.
