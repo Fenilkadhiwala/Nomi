@@ -46,16 +46,38 @@ export async function targetClassifierNode(
   )
     return { target: "agent", lastResponse: "" };
   const previous = getConversationContext()?.conversationHistory?.at(-1);
-  const result = await targetClassifierChain.invoke({
-    message: JSON.stringify({
-      previousSpeaker: previous?.role,
-      previousAssistantReply:
-        previous?.role === "assistant"
-          ? previous.content.slice(0, 350)
-          : undefined,
-      currentMessage: state.message,
-    }),
-  });
+  const result = await targetClassifierChain
+    .invoke(
+      {
+        message: JSON.stringify({
+          previousSpeaker: previous?.role,
+          previousAssistantReply:
+            previous?.role === "assistant"
+              ? previous.content.slice(0, 350)
+              : undefined,
+          currentMessage: state.message,
+        }),
+      },
+      { signal: AbortSignal.timeout(6000) },
+    )
+    .catch((error: unknown) => {
+      console.warn(
+        "Target classification unavailable",
+        error instanceof Error ? error.name : "unknown",
+      );
+      return null;
+    });
+  if (!result) {
+    const directed = /\b(?:nomi|cart|groceries|checkout)\b/i.test(
+      state.message,
+    );
+    return directed
+      ? {
+          target: "agent",
+          lastResponse: "I couldn’t process that message. Could you try again?",
+        }
+      : { target: "household", lastResponse: "" };
+  }
 
   return {
     target: result.target,

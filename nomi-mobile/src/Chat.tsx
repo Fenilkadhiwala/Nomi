@@ -1,3 +1,4 @@
+import { useTyping } from "./useTyping";
 import {
   useEffect,
   useState,
@@ -66,7 +67,9 @@ function getPusherConstructor(): typeof PusherModule {
     const exports = candidate as { default?: unknown; Pusher?: unknown };
     candidate = exports.default ?? exports.Pusher;
   }
-  throw new Error("Pusher constructor is unavailable in the React Native bundle");
+  throw new Error(
+    "Pusher constructor is unavailable in the React Native bundle",
+  );
 }
 
 type Props = {
@@ -328,31 +331,33 @@ function Welcome({
       <T display size={31}>
         Hi, {first}.
       </T>
-      <T color={c.sub}>What’s on the list today?</T>
+      <T color={c.sub}>
+        Start your shared cart. Pick a grocery list to see options.
+      </T>
       <View style={s.wrap}>
         <Btn
           small
           tone="warm"
           icon={Sandwich}
-          onPress={() => send("Show me bread options")}
+          onPress={() => send("bread, milk")}
         >
-          Browse bread
+          Add bread & milk
         </Btn>
         <Btn
           small
           tone="soft"
           icon={Soup}
-          onPress={() => send("Suggest a quick dinner recipe")}
+          onPress={() => send("pasta, tomatoes")}
         >
-          Quick dinner
+          Add pasta & tomatoes
         </Btn>
         <Btn
           small
           icon={Utensils}
           tone="soft"
-          onPress={() => send("What should we get for breakfast?")}
+          onPress={() => send("eggs, bananas")}
         >
-          Breakfast ideas
+          Add eggs & bananas
         </Btn>
       </View>
     </View>
@@ -368,6 +373,12 @@ export function Chat({
   visible,
 }: Props) {
   const thread = "group_" + group.id;
+  const { receive, sent, stop, edit, label } = useTyping(
+    group.id,
+    profile.user.id,
+    visible,
+    members,
+  );
   const feed = useMemo(() => timeline(thread), [thread]);
   const [rows, set] = useState<ChatMessage[]>([]),
     [draft, write] = useState(""),
@@ -462,16 +473,21 @@ export function Chat({
         connected.current = true;
         void history();
       });
+      channel.bind("member-typing", receive);
       channel.bind("new-message", (message: ChatMessage) => {
+        if (message.role === "user") sent(Number(message.sender_id));
         merge({ type: "message", message });
         if (message.role === "assistant") void shopRefresh();
         if (message.role === "system") update.current();
       });
       for (const type of ["start", "chunk", "end", "error"] as const)
-        channel.bind("assistant-stream-" + type, (msg: AssistantStreamEvent) => {
-          merge({ ...msg, type });
-          if (type === "end" || type === "error") void history();
-        });
+        channel.bind(
+          "assistant-stream-" + type,
+          (msg: AssistantStreamEvent) => {
+            merge({ ...msg, type });
+            if (type === "end" || type === "error") void history();
+          },
+        );
       return () => {
         connected.current = false;
         channel.unbind_all();
@@ -484,7 +500,7 @@ export function Chat({
       console.warn("Pusher initialization failed; using chat polling", e);
       void history();
     }
-  }, [profile, thread, history, merge, shopRefresh]);
+  }, [profile, thread, history, merge, shopRefresh, receive, sent]);
   function scroll() {
     list.current?.scrollToOffset({ offset: 0, animated: false });
     showJump(false);
@@ -499,6 +515,7 @@ export function Chat({
     if (!text.trim() || abort.current || loading || shop.busy) return;
     const controller = new AbortController();
     abort.current = controller;
+    stop();
     write("");
     sendState(true);
     fail("");
@@ -558,7 +575,9 @@ export function Chat({
             ListHeaderComponent={
               <View style={s.stack}>
                 {sending && !rows.some((m) => m.metadata?.is_streaming) && (
-                  <ActivityIndicator color={c.blue} />
+                  <T color={c.blue} size={14}>
+                    Nomi is typing…
+                  </T>
                 )}
                 {!hasHistory && !sending && !error && (
                   <Welcome
@@ -611,6 +630,17 @@ export function Chat({
           </Btn>
         </View>
       )}
+      {!!label && (
+        <View
+          accessible
+          accessibilityLiveRegion="polite"
+          style={{ paddingHorizontal: 22, paddingTop: 5 }}
+        >
+          <T color={c.blue} size={13}>
+            {label}
+          </T>
+        </View>
+      )}
       <View style={{ paddingHorizontal: 13, paddingVertical: 8 }}>
         <View
           style={[
@@ -632,8 +662,15 @@ export function Chat({
             placeholder={"Message " + group.name + "…"}
             placeholderTextColor={c.sub}
             value={draft}
-            onChangeText={write}
+            onChangeText={(text) => {
+              write(text);
+              edit(text);
+            }}
+            onBlur={stop}
             multiline
+            submitBehavior="submit"
+            returnKeyType="send"
+            onSubmitEditing={() => void send(draft)}
             maxLength={10000}
             onContentSizeChange={(e) =>
               grow(

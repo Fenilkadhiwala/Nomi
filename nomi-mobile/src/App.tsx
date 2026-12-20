@@ -1,3 +1,12 @@
+import {
+  GlassView,
+  isGlassEffectAPIAvailable,
+  isLiquidGlassAvailable,
+} from "expo-glass-effect";
+import { AccessibilityInfo, Animated } from "react-native";
+import { Launch } from "./Launch";
+import { groupIcon } from "./groupIcon";
+import * as SecureStore from "expo-secure-store";
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
   ActivityIndicator,
@@ -71,6 +80,11 @@ function Loader() {
   );
 }
 export default function App() {
+  const [launch, showLaunch] = useState(true);
+  useEffect(() => {
+    const timer = setTimeout(() => showLaunch(false), 1700);
+    return () => clearTimeout(timer);
+  }, []);
   const [ready, fontError] = useFonts({
     DM: DMSans_500Medium,
     DMBold: DMSans_700Bold,
@@ -138,6 +152,8 @@ export default function App() {
         >
           {!ready && !fontError ? (
             <Loader />
+          ) : launch ? (
+            <Launch />
           ) : error ? (
             <View style={s.page}>
               <ErrorText message={error} />
@@ -164,6 +180,7 @@ export default function App() {
             </ScrollView>
           ) : (
             <HomeScreen
+              key={account.profile.user.id}
               profile={account.profile}
               buddy={account.buddy}
               save={(buddy) => set({ ...account, buddy })}
@@ -193,6 +210,28 @@ function HomeScreen(p: HomeProps) {
   const [id, choose] = useState<number>(),
     [panel, open] = useState<Panel | "profile">(),
     [tab, go] = useState<Tab>("Chat");
+  const storageKey = "nomi.group." + p.profile.user.id;
+  const [restored, setRestored] = useState(false);
+  useEffect(() => {
+    let active = true;
+    async function restoreGroup() {
+      try {
+        const saved =
+          Platform.OS === "web"
+            ? localStorage.getItem(storageKey)
+            : await SecureStore.getItemAsync(storageKey);
+        if (active && saved) choose(Number(saved));
+      } catch {
+        /* Storage may be disabled */
+      } finally {
+        if (active) setRestored(true);
+      }
+    }
+    void restoreGroup();
+    return () => {
+      active = false;
+    };
+  }, [storageKey]);
   const groups = data?.groups ?? [],
     group = groups.find((g) => g.id === id) ?? groups[0];
   useEffect(() => {
@@ -206,6 +245,18 @@ function HomeScreen(p: HomeProps) {
   };
   const select = (value?: number) => {
     choose(value);
+    if (value != null) {
+      if (Platform.OS === "web") {
+        try {
+          localStorage.setItem(storageKey, String(value));
+        } catch {
+          /* private browsing */
+        }
+      } else
+        void SecureStore.setItemAsync(storageKey, String(value)).catch(
+          () => {},
+        );
+    }
     go("Chat");
     close();
     if (panel !== "create") void refresh();
@@ -218,7 +269,8 @@ function HomeScreen(p: HomeProps) {
     });
     return () => back.remove();
   }, [tab]);
-  if (loading) return <Loader />;
+  if (loading || !restored) return <Loader />;
+  const SymbolIcon = group && tab !== "Expenses" ? groupIcon(group) : null;
   const expenses = tab === "Expenses";
   return (
     <KeyboardAvoidingView
@@ -244,7 +296,15 @@ function HomeScreen(p: HomeProps) {
           onPress={() => open("groups")}
           style={[s.row, s.fill]}
         >
-          <Brand size={37} />
+          {SymbolIcon ? (
+            <View
+              style={{ backgroundColor: c.lilac, padding: 8, borderRadius: 12 }}
+            >
+              <SymbolIcon color={c.blue} size={22} />
+            </View>
+          ) : (
+            <Brand size={37} />
+          )}
           <View style={{ flexShrink: 1 }}>
             <T bold size={18} lines={1}>
               {expenses ? "All groups" : (group?.name ?? "nomi.")}
@@ -460,15 +520,125 @@ function Room({
       {tab === "Orders" && <Orders shop={shop} go={go} />}
       {tab === "Expenses" && <Expenses user={profile.user.id} />}
       {!typing && (
-        <View
-          style={{
-            flexDirection: "row",
-            borderTopWidth: 1,
-            borderColor: c.line,
-            paddingTop: 5,
-            paddingBottom: 3,
+        <FloatingTabs
+          tab={tab}
+          count={count}
+          go={(next) => {
+            go(next);
+            if (next !== "Expenses") void shop.refresh();
           }}
+        />
+      )}
+      {panel && (
+        <GroupPanel
+          key={panel === "invite" ? (invite ?? panel) : panel}
+          user={profile.user}
+          panel={panel}
+          invitation={invite}
+          members={members}
+          group={group}
+          groups={groups}
+          open={open}
+          close={close}
+          select={select}
+          refresh={reload}
+        />
+      )}
+    </>
+  );
+}
+
+function FloatingTabs({
+  tab,
+  count,
+  go,
+}: {
+  tab: Tab;
+  count: number;
+  go: (tab: Tab) => void;
+}) {
+  const keys = Object.keys(tabs);
+  const index = keys.indexOf(tab);
+  const [width, measure] = useState(0);
+  const [reduceMotion, motion] = useState(true);
+  const [opaque, transparency] = useState(true);
+  const position = useRef(new Animated.Value(index)).current;
+  useEffect(() => {
+    const m = AccessibilityInfo.addEventListener("reduceMotionChanged", motion);
+    void AccessibilityInfo.isReduceMotionEnabled().then(motion);
+    if (Platform.OS !== "ios") return () => m.remove();
+    const t = AccessibilityInfo.addEventListener(
+      "reduceTransparencyChanged",
+      transparency,
+    );
+    void AccessibilityInfo.isReduceTransparencyEnabled().then(transparency);
+    return () => {
+      m.remove();
+      t.remove();
+    };
+  }, []);
+  useEffect(() => {
+    if (reduceMotion) {
+      position.setValue(index);
+      return;
+    }
+    const slide = Animated.spring(position, {
+      toValue: index,
+      damping: 24,
+      stiffness: 280,
+      mass: 0.8,
+      useNativeDriver: true,
+    });
+    slide.start();
+    return () => slide.stop();
+  }, [index, position, reduceMotion]);
+  const glass =
+    !opaque &&
+    Platform.OS === "ios" &&
+    isLiquidGlassAvailable() &&
+    isGlassEffectAPIAvailable();
+  const Surface = glass ? GlassView : View;
+  return (
+    <View
+      style={{
+        marginHorizontal: 14,
+        marginVertical: 7,
+        shadowColor: c.indigo,
+        shadowOpacity: 0.16,
+        shadowRadius: 12,
+        shadowOffset: { width: 0, height: 4 },
+        borderRadius: 40,
+        elevation: 5,
+        backgroundColor: glass ? "transparent" : c.white,
+      }}
+    >
+      <Surface
+        style={{
+          borderRadius: 40,
+          padding: 5,
+          backgroundColor: glass ? "transparent" : c.white,
+          borderWidth: glass ? 0 : 1,
+          borderColor: c.line,
+        }}
+      >
+        <View
+          accessibilityRole="tablist"
+          onLayout={(e) => measure(e.nativeEvent.layout.width / keys.length)}
+          style={{ flexDirection: "row" }}
         >
+          <Animated.View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              top: 0,
+              bottom: 0,
+              left: 0,
+              width,
+              borderRadius: 32,
+              backgroundColor: glass ? "rgba(67,62,193,0.13)" : c.lilac,
+              transform: [{ translateX: Animated.multiply(position, width) }],
+            }}
+          />
           {(Object.keys(tabs) as Tab[]).map((t) => {
             const Icon = tabs[t],
               selected = t === tab,
@@ -478,10 +648,11 @@ function Room({
                 key={t}
                 accessibilityRole="tab"
                 accessibilityState={{ selected }}
-                accessibilityLabel={t}
+                accessibilityLabel={
+                  t === "Cart" && count ? "Cart, " + count + " items" : t
+                }
                 onPress={() => {
                   go(t);
-                  if (t !== "Expenses") void shop.refresh();
                 }}
                 style={{
                   flex: 1,
@@ -492,9 +663,8 @@ function Room({
               >
                 <View
                   style={{
-                    backgroundColor: selected ? c.lilac : "transparent",
-                    paddingHorizontal: 17,
-                    paddingVertical: 5,
+                    paddingHorizontal: 12,
+                    paddingTop: 3,
                     borderRadius: 15,
                   }}
                 >
@@ -522,29 +692,14 @@ function Room({
                     </View>
                   )}
                 </View>
-                <T bold size={12} color={color}>
+                <T bold size={11} lines={1} color={color}>
                   {t}
                 </T>
               </Pressable>
             );
           })}
         </View>
-      )}
-      {panel && (
-        <GroupPanel
-          key={panel === "invite" ? (invite ?? panel) : panel}
-          user={profile.user}
-          panel={panel}
-          invitation={invite}
-          members={members}
-          group={group}
-          groups={groups}
-          open={open}
-          close={close}
-          select={select}
-          refresh={reload}
-        />
-      )}
-    </>
+      </Surface>
+    </View>
   );
 }

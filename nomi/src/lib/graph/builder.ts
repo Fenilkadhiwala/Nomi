@@ -67,7 +67,7 @@ export const builder = new StateGraph(GraphState)
   })
   .addEdge("links", "reply")
   .addConditionalEdges("classify_target", (state) =>
-    state.target === "household" ? END : "memory",
+    state.target === "household" || state.lastResponse ? END : "memory",
   )
 
   .addEdge("memory", "supervisor")

@@ -920,6 +920,41 @@ test(
           [3, 1081],
         ],
       );
+
+      for (const [product, name, unit, quantity] of [
+        [50, "Bread", 349, 2],
+        [51, "Milk", 399, 2],
+        [52, "Towels", 999, 1],
+        [53, "Rice", 847, 1],
+        [54, "Garlic", 498, 2],
+      ] as const) {
+        await db.query(
+          "INSERT INTO products(id,name,price_cents) VALUES($1,$2,$3)",
+          [product, name, unit],
+        );
+        await shopping(a, { kind: "add", product, unit, quantity });
+      }
+      for (const message of [
+        "Okay so everything is in common, just Garlic is for Aarav and riya",
+        "Everything is in common, Garlic is for Aarav and Riya only",
+        "Sorry Nomi, make everything for common",
+        "Sorry Nomi, make everything common",
+      ]) {
+        const card = (await send(message)).shareCard;
+        assert.ok(card?.kind === "estimate", message);
+        const reset = message.startsWith("Sorry");
+        assert.equal(card.everyoneCount, reset ? 5 : 4);
+        assert.deepEqual(
+          card.allocations.map((x) => x.people),
+          reset ? [] : [["Aarav Patel", "Riya Shah"]],
+        );
+        assert.deepEqual(
+          card.shares.map((x) => x.cents),
+          reset ? [1446, 1446, 1446] : [1114, 1612, 1612],
+        );
+      }
+      assert.equal(memory.mock.callCount(), 0);
+      assert.equal((await shopping(a)).basket.lines.length, 5);
     } finally {
       await db.query("ROLLBACK");
       await db.query("DROP SCHEMA IF EXISTS " + schema + " CASCADE");

@@ -373,18 +373,28 @@ function normalizeGroupSplit(text: string) {
 // Strip discourse markers before deciding whether a comma introduces a
 // grocery list or a correction. Never apply this to payment or deletion.
 function requestBody(text: string) {
-  return text.replace(
-    /^(?:(?:@?nomi|hey|hi|please|okay|ok|so|sorry|my bad|actually|wait|oops|on second thought|i meant|i mean|thanks|thank you|and)\b[\s,.:;!—-]+)+/,
-    "",
-  ).trim();
+  return text
+    .replace(
+      /^(?:(?:@?nomi|hey|hi|please|okay|ok|so|sorry|my bad|actually|wait|oops|on second thought|i meant|i mean|thanks|thank you|and)\b[\s,.:;!—-]+)+/,
+      "",
+    )
+    .trim();
 }
 
 function allocationText(text: string) {
-  return normalizeGroupSplit(requestBody(text.replaceAll("’", "'").replace(/\s+/g, " ")))
-    .replace(/(?:[, ]+(?:okay|ok|please|@?nomi))+[?!.]*$/, "")
+  return normalizeGroupSplit(
+    requestBody(text.replaceAll("’", "'").replace(/\s+/g, " ")),
+  )
+    .replace(/(?:[, ]+(?:okay|ok|please|thanks|thank you|@?nomi))+[?!.]*$/, "")
     .replace(/^(?:can|could|would) you (?:please )?(.+?)\??$/, "$1")
-    .replace(/^(?:just )?(make|mark|set|keep|put) (?:the |this |our |my )?(?:entire |whole |group )?(?:order|cart|basket) /, "$1 everything ")
-    .replace(/^(?:just )?(make|mark|set|keep|put) (?:it all|all of it|all of them) /, "$1 everything ")
+    .replace(
+      /^(?:just )?(make|mark|set|keep|put) (?:the |this |our |my )?(?:entire |whole |group )?(?:order|cart|basket) /,
+      "$1 everything ",
+    )
+    .replace(
+      /^(?:just )?(make|mark|set|keep|put) (?:it all|all of it|all of them) /,
+      "$1 everything ",
+    )
     .replace(/^just (?=(?:make|mark|set|keep|put|split|share) )/, "")
     .replace(/[, ]+(?:so )?(?:please )?split (?:it )?accordingly$/, "")
     .replace(
@@ -508,9 +518,12 @@ export function cartSharing(text: string) {
 export function groceryList(message: string) {
   const raw = requestBody(commandText(message));
   // A trailing sharing plan doesn't make command words into products.
-  if (/\b(?:make|mark|set|keep|put|split|share|sorry|nomi|please|don't|dont|never|not|unless|if|would|could|can|should|redo|change|update|switch|move|leave|assign|correct|wait|oops|guys)\b/.test(
-    raw.split(/\b(?:everything|all items|all these)\b/, 1)[0],
-  )) return null;
+  if (
+    /\b(?:make|mark|set|keep|put|split|share|sorry|nomi|please|don't|dont|never|not|unless|if|would|could|can|should|redo|change|update|switch|move|leave|assign|correct|wait|oops|guys)\b/.test(
+      raw.split(/\b(?:everything|all items|all these)\b/, 1)[0],
+    )
+  )
+    return null;
   const parts = normalizeGroupSplit(raw).split(
     /(?:[,;.\n]\s*|\s+)(?=(?:everything|all items|all these) (?:is |are )?(?:for )?common\b)/,
   );

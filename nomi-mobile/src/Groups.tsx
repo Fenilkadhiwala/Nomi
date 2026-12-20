@@ -1,14 +1,7 @@
+import { groupIcon } from "./groupIcon";
 import { useState } from "react";
 import { View, ActivityIndicator, Pressable } from "react-native";
-import {
-  Home,
-  Users,
-  UserPlus,
-  Mail,
-  Plus,
-  Check,
-  Link2,
-} from "lucide-react-native";
+import { Home, UserPlus, Mail, Plus, Check, Link2 } from "lucide-react-native";
 import { BuddyFace, Brand } from "./Art";
 import { api } from "./api";
 import { inviteToken } from "./logic";
@@ -99,7 +92,7 @@ export function GroupPanel(p: Props) {
       {panel === "groups" && (
         <>
           {groups.map((i) => {
-            const Icon = i.is_default ? Home : Users;
+            const Icon = groupIcon(i);
             return (
               <Pressable
                 key={i.id}

@@ -111,12 +111,12 @@ export async function sendGroupInvitationEmail({
           <td style="padding:7px 0;">
             <div style="
               background:#FFFFFF;
-              border:1px solid #E5EAE4;
+              border:1px solid #E6E2DC;
               border-radius:10px;
               padding:13px 15px;
             ">
               <div style="
-                color:#202521;
+                color:#21213A;
                 font-size:14px;
                 font-weight:600;
               ">
@@ -124,7 +124,7 @@ export async function sendGroupInvitationEmail({
               </div>
 
               <div style="
-                color:#777D75;
+                color:#68677C;
                 font-size:12px;
                 margin-top:4px;
               ">
@@ -181,23 +181,23 @@ export async function sendGroupInvitationEmail({
       <body style="
         margin:0;
         padding:0;
-        background:#F7F6F2;
-        font-family:Arial,Helvetica,sans-serif;
+        background:#FCFAF6;
+        font-family:'DM Sans',Arial,Helvetica,sans-serif;
       ">
         <div style="
-          background:#F7F6F2;
+          background:#FCFAF6;
           padding:40px 16px;
         ">
           <div style="
             max-width:520px;
             margin:0 auto;
             background:#FFFFFF;
-            border:1px solid #E5E8E2;
+            border:1px solid #E6E2DC;
             border-radius:18px;
             padding:36px;
           ">
             <h1 style="
-              color:#244B3C;
+              color:#3937AF;
               margin:0 0 30px;
               font-size:32px;
               font-weight:800;
@@ -207,7 +207,7 @@ export async function sendGroupInvitationEmail({
             </h1>
 
             <h2 style="
-              color:#202521;
+              color:#21213A;
               font-size:24px;
               line-height:1.3;
               margin:0 0 16px;
@@ -216,7 +216,7 @@ export async function sendGroupInvitationEmail({
             </h2>
 
             <p style="
-              color:#555D56;
+              color:#68677C;
               font-size:14px;
               line-height:1.7;
               margin:0 0 18px;
@@ -225,7 +225,7 @@ export async function sendGroupInvitationEmail({
             </p>
 
             <p style="
-              color:#555D56;
+              color:#68677C;
               font-size:14px;
               line-height:1.7;
               margin:0 0 20px;
@@ -234,7 +234,7 @@ export async function sendGroupInvitationEmail({
             </p>
 
             <h3 style="
-              color:#202521;
+              color:#21213A;
               font-size:15px;
               margin:26px 0 12px;
             ">
@@ -257,7 +257,7 @@ export async function sendGroupInvitationEmail({
                 href="${escapeHtml(invitationUrl)}"
                 style="
                   display:inline-block;
-                  background:#244B3C;
+                  background:#3937AF;
                   color:#FFFFFF;
                   padding:15px 26px;
                   border-radius:10px;
@@ -271,7 +271,7 @@ export async function sendGroupInvitationEmail({
             </div>
 
             <p style="
-              color:#777D75;
+              color:#68677C;
               font-size:12px;
               line-height:1.7;
               margin:0;
@@ -288,7 +288,7 @@ export async function sendGroupInvitationEmail({
             text-align:center;
           ">
             <p style="
-              color:#8B948B;
+              color:#68677C;
               font-size:11px;
               margin:0;
             ">
@@ -367,19 +367,19 @@ export async function sendGroupAddedEmail({
       <body style="
         margin:0;
         padding:40px 16px;
-        background:#F7F6F2;
-        font-family:Arial,Helvetica,sans-serif;
+        background:#FCFAF6;
+        font-family:'DM Sans',Arial,Helvetica,sans-serif;
       ">
         <div style="
           max-width:520px;
           margin:auto;
           background:#FFFFFF;
-          border:1px solid #E5E8E2;
+          border:1px solid #E6E2DC;
           border-radius:18px;
           padding:36px;
         ">
           <h1 style="
-            color:#244B3C;
+            color:#3937AF;
             font-size:32px;
             margin:0 0 30px;
           ">
@@ -387,7 +387,7 @@ export async function sendGroupAddedEmail({
           </h1>
 
           <h2 style="
-            color:#202521;
+            color:#21213A;
             font-size:24px;
             line-height:1.3;
           ">
@@ -395,14 +395,14 @@ export async function sendGroupAddedEmail({
           </h2>
 
           <p style="
-            color:#555D56;
+            color:#68677C;
             line-height:1.7;
           ">
             Hi ${escapeHtml(memberName)},
           </p>
 
           <p style="
-            color:#555D56;
+            color:#68677C;
             line-height:1.7;
           ">
             <strong>${escapeHtml(addedByName)}</strong>
@@ -410,14 +410,14 @@ export async function sendGroupAddedEmail({
           </p>
 
           <div style="
-            background:#F1F7F2;
-            border:1px solid #DCE9DF;
+            background:#EFEDFF;
+            border:1px solid #DAD6F3;
             border-radius:12px;
             padding:20px;
             margin:24px 0;
           ">
             <p style="
-              color:#77867B;
+              color:#68677C;
               font-size:11px;
               font-weight:700;
               text-transform:uppercase;
@@ -428,7 +428,7 @@ export async function sendGroupAddedEmail({
             </p>
 
             <p style="
-              color:#244B3C;
+              color:#3937AF;
               font-size:20px;
               font-weight:700;
               margin:0;
@@ -437,7 +437,7 @@ export async function sendGroupAddedEmail({
             </p>
 
             <p style="
-              color:#66786B;
+              color:#292572;
               font-size:12px;
               line-height:1.6;
               margin:10px 0 0;
@@ -453,7 +453,7 @@ export async function sendGroupAddedEmail({
               href="${escapeHtml(groupUrl)}"
               style="
                 display:inline-block;
-                background:#244B3C;
+                background:#3937AF;
                 color:#FFFFFF;
                 padding:15px 26px;
                 border-radius:10px;
@@ -467,7 +467,7 @@ export async function sendGroupAddedEmail({
           </div>
 
           <p style="
-            color:#777D75;
+            color:#68677C;
             font-size:12px;
             line-height:1.7;
           ">
@@ -478,7 +478,7 @@ export async function sendGroupAddedEmail({
 
         <p style="
           text-align:center;
-          color:#8B948B;
+          color:#68677C;
           font-size:11px;
           margin-top:20px;
         ">
@@ -548,19 +548,19 @@ export async function sendGroupDeletedEmail({
       <body style="
         margin:0;
         padding:40px 16px;
-        background:#F7F6F2;
-        font-family:Arial,Helvetica,sans-serif;
+        background:#FCFAF6;
+        font-family:'DM Sans',Arial,Helvetica,sans-serif;
       ">
         <div style="
           max-width:520px;
           margin:auto;
           background:#FFFFFF;
-          border:1px solid #E5E8E2;
+          border:1px solid #E6E2DC;
           border-radius:18px;
           padding:36px;
         ">
           <h1 style="
-            color:#244B3C;
+            color:#3937AF;
             font-size:32px;
             margin:0 0 30px;
           ">
@@ -568,21 +568,21 @@ export async function sendGroupDeletedEmail({
           </h1>
 
           <h2 style="
-            color:#202521;
+            color:#21213A;
             font-size:24px;
           ">
             A group has been deleted
           </h2>
 
           <p style="
-            color:#555D56;
+            color:#68677C;
             line-height:1.7;
           ">
             Hi ${escapeHtml(memberName)},
           </p>
 
           <p style="
-            color:#555D56;
+            color:#68677C;
             line-height:1.7;
           ">
             <strong>${escapeHtml(deletedByName)}</strong>
@@ -609,7 +609,7 @@ export async function sendGroupDeletedEmail({
           </div>
 
           <p style="
-            color:#777D75;
+            color:#68677C;
             font-size:13px;
             line-height:1.7;
           ">
@@ -619,7 +619,7 @@ export async function sendGroupDeletedEmail({
 
         <p style="
           text-align:center;
-          color:#8B948B;
+          color:#68677C;
           font-size:11px;
           margin-top:20px;
         ">

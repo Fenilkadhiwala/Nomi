@@ -179,24 +179,40 @@ MEMORY ROUTING RULES:
     // 3. SUPERVISOR ROUTING
     // ========================================
 
-    const response = await modelWithAgents.invoke([
-      {
-        role: "system",
+    const response = await modelWithAgents
+      .invoke(
+        [
+          {
+            role: "system",
 
-        content: routingInstructions,
-      },
-      {
-        role: "user",
+            content: routingInstructions,
+          },
+          {
+            role: "user",
 
-        content: JSON.stringify({
-          ...JSON.parse(
-            formatContextualUserRequest(conversationContext, userMessage),
-          ),
+            content: JSON.stringify({
+              ...JSON.parse(
+                formatContextualUserRequest(conversationContext, userMessage),
+              ),
 
-          pendingProductOptions: pendingOptions,
-        }),
-      },
-    ]);
+              pendingProductOptions: pendingOptions,
+            }),
+          },
+        ],
+        { signal: AbortSignal.timeout(8000) },
+      )
+      .catch((error: unknown) => {
+        console.warn(
+          "Agent routing unavailable",
+          error instanceof Error ? error.name : "unknown",
+        );
+        return null;
+      });
+    if (!response)
+      return {
+        response: "I couldn’t process that request. Could you try again?",
+        pendingOptions,
+      };
 
     console.log(
       "SUPERVISOR TOOL CALLS:",
