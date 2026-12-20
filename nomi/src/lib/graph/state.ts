@@ -52,8 +52,22 @@ export type QueuedItem = {
 };
 
 export const GraphState = Annotation.Root({
+  clarification: Annotation<boolean>(),
+  splitChoice: Annotation<{
+    version: string;
+    expires: number;
+    memberIds?: number[];
+    options: { productId: number; name: string }[];
+  } | null>(),
+  quotedTerm: Annotation<string | null>(),
+  repeat: Annotation<{
+    items: { itemHint: string; quantity: number }[];
+    pick?: { id: number; name: string; price_cents: number };
+  } | null>(),
   shareCard: Annotation<import("../../services/share-card").ShareCard | null>(),
-  cartSnapshot: Annotation<import("../../services/expense.service").Basket | null>(),
+  cartSnapshot: Annotation<
+    import("../../services/expense.service").Basket | null
+  >(),
   message: Annotation<string>(),
   senderId: Annotation<string>(),
   groupId: Annotation<number>(),

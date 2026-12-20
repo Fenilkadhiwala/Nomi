@@ -1,4 +1,5 @@
 import type { Member } from "./expense.service";
+import { near } from "./matching";
 
 const aliases = new Map([
   ["milks", "milk"],
@@ -311,22 +312,38 @@ export function resolveSplitMembers(
   user: number,
 ) {
   if (/\band\s*$|[,&]\s*$/i.test(names)) return undefined;
+  const counted = names.match(
+    /^(?:these |those )?(2|two|3|three)(?: people)?[,: ]+(.+)$/i,
+  );
+  if (counted) names = counted[2];
   const ids = new Set<number>();
-  const named = (name: string) =>
-    members.filter((m) => {
+  const named = (name: string) => {
+    name = name.replace(/^@/, "");
+    const exact = members.filter((m) => {
       if (["me", "myself", "i"].includes(name)) return m.id === user;
       const full = m.name.toLowerCase().trim().replace(/\s+/g, " ");
       return full === name || full.split(" ")[0] === name;
     });
+    if (
+      exact.length ||
+      /^(?:me|myself|i|us|him|her|them|you|all|everyone)$/.test(name)
+    )
+      return exact;
+    return members.filter((m) => {
+      const full = m.name.toLowerCase().trim().replace(/\s+/g, " ");
+      return near(name, full) || near(name, full.split(" ")[0]);
+    });
+  };
   for (const name of names
     .trim()
     .toLowerCase()
+    .replace(/\s+(?=@)/g, " and ")
+    .replace(/(?:\band\s+){2,}/g, "and ")
     .replace(/\s+/g, " ")
     .split(/\s*(?:,|\band\b|&)\s*/)
     .filter(Boolean)) {
     const matches = named(name);
     // Only repair a missing "n" between two unambiguous group members.
-    // Never fuzzy-match a person's name or override a real name.
     if (!matches.length && name.includes(" ad ") && !named("ad").length) {
       const pair = name.split(" ad ").map(named);
       if (
@@ -343,6 +360,8 @@ export function resolveSplitMembers(
   }
   // Recipient order has no meaning. Keep the checkout fingerprint stable
   // when someone repeats the same correction with names reversed.
+  if (counted && ids.size !== (/^(2|two)$/i.test(counted[1]) ? 2 : 3))
+    return undefined;
   return ids.size ? [...ids].sort((a, b) => a - b) : undefined;
 }
 
@@ -401,7 +420,12 @@ function parseAssignments(text: string) {
 
 // A list of assignments changes only the listed products.
 function listedAllocations(text: string) {
-  const t = allocationListText(text);
+  const t = allocationListText(text)
+    .replace(
+      /\bfor (me|myself|everyone) (?!and |or |only |& )(?=[^,;]+?\s(?:is |are )?for )/g,
+      "for $1, ",
+    )
+    .replace(/^(?:split|share) (?=.+\bfor\b.+\bfor\b)/, "");
   if (
     /[?:]|\b(?:if|unless|not|never|don't|dont|except|tomorrow|always|usually|prefer|preferences?|remember|forget|save|orders?|cart|bills?|expenses?|payments?|pay|paid|recipes?|options|guys|anyone|should we|what|who|how|why|when|where|add|remove|buy|find|show|search)\b/.test(
       t,
@@ -428,7 +452,10 @@ function normalizeGroupSplit(text: string) {
       /^(?:split|share) (?:everything|all(?: the)? (?:items|groceries)|(?:the |our )?(?:whole |entire )?(?:cart|basket))(?: in (?:the |our )?cart)? (?:in common(?: equally| evenly)?|(?:equally|evenly) in common|(?:equally|evenly)(?: (?:among|between|with) (?:everyone|all of us))?|(?:among|between|with) (?:everyone|all of us)(?: equally| evenly)?)$/,
       "everything is common",
     )
-    .replace(/^(everything|all items)(?: is| are)? (?:in common|common|shared) (?:equally|evenly)$/, "everything is common")
+    .replace(
+      /^(everything|all items)(?: is| are)? (?:in common|common|shared) (?:equally|evenly)$/,
+      "everything is common",
+    )
     .replace(
       /\b(?:all (?:the )?(?:other|remaining) (?:items|groceries)|(?:the )?rest of (?:the |our )?(?:items|groceries|cart))\b/g,
       "everything else",
@@ -465,7 +492,10 @@ function requestBody(text: string) {
 
 function allocationText(text: string) {
   return normalizeGroupSplit(
-    requestBody(text.replaceAll("’", "'").replace(/\s+/g, " ")),
+    requestBody(text.replaceAll("’", "'").replace(/\s+/g, " ")).replace(
+      /^also[, ]+/,
+      "",
+    ),
   )
     .replace(/(?:[, ]+(?:okay|ok|please|thanks|thank you|@?nomi))+[?!.]*$/, "")
     .replace(/^(?:can|could|would) you (?:please )?(.+?)\??$/, "$1")
@@ -653,6 +683,15 @@ export function groceryList(message: string) {
 
 export function checkoutCommand(message: string) {
   const t = commandText(message).replaceAll("’", "'");
+  if (
+    /^(?:(?:can|could|would) you )?(?:please )?(?:show(?: me)?|view|display|check|what(?:'s| is)|how (?:is|are)|give me|tell me) .*\b(?:splits?|split{1,2}ing|shares?|breakdown|divided)\b/.test(
+      t,
+    ) &&
+    !/\b(?:last|latest|previous|paid|settled|past|yesterday|orders|history|balances?)\b|#|\d/.test(
+      t,
+    )
+  )
+    return { kind: "split_view" } as const;
   const sharingPlan = cartSharing(t);
   if (sharingPlan) {
     // A complete allocation wins over a speculative product list. Preserve

@@ -77,7 +77,15 @@ export async function shoppingCommandNode(
         lastResponse: "Removed common item " + line.name + " from the cart.",
       };
     }
-    const command = parseAdd(state.message, group.members, ctx.userId);
+    if (state.repeat && !state.repeat.items.length)
+      return {
+        pendingOptions,
+        clarification: true,
+        lastResponse: "Which product from that message should I add?",
+      };
+    const command = state.repeat
+      ? { items: state.repeat.items, shared: undefined, memberIds: undefined }
+      : parseAdd(state.message, group.members, ctx.userId);
     if (!command) return { lastResponse: "", pendingOptions };
     if ("error" in command)
       return { lastResponse: command.error, pendingOptions };
@@ -95,10 +103,13 @@ export async function shoppingCommandNode(
       const preference = resolvePreference({
         itemHint,
         userMemories,
-        allowPersonalization: !shared && !itemHint.includes(" "),
+        allowPersonalization:
+          !state.repeat && !shared && !itemHint.includes(" "),
       });
       const term = preference.resolvedItemHint.toLowerCase();
-      const products = await lookupCatalogTerm(term);
+      const products = state.repeat?.pick
+        ? [{ ...state.repeat.pick, brand: null }]
+        : await lookupCatalogTerm(term, true);
       if (!products.length) {
         notices.push(
           "No exact matches for " + term + ". Try a shorter product name.",
@@ -114,9 +125,11 @@ export async function shoppingCommandNode(
         preferred = learnedPick(rows, ctx.userId, shared);
       }
       const product =
-        products.length === 1
-          ? products[0]
-          : products.find((p) => p.id === preferred);
+        "approximate" in products[0]
+          ? undefined
+          : products.length === 1
+            ? products[0]
+            : products.find((p) => p.id === preferred);
       if (product) {
         await shopping(ctx, {
           kind: "add",

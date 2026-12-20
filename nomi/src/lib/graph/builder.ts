@@ -1,6 +1,6 @@
 import { cartEdit, cartEditNode } from "./nodes/CartEditNode";
 import { replyNode } from "./nodes/ReplyNode";
-import { checkoutNode } from "./nodes/CheckoutNode";
+import { checkoutNode, splitSelection } from "./nodes/CheckoutNode";
 import { gratitudeNode, gratitudeTarget } from "./nodes/GratitudeNode";
 import { shoppingCommandNode } from "./nodes/ShoppingCommandNode";
 import {
@@ -28,6 +28,15 @@ import { supervisorNode } from "./nodes/SupervisorNode";
 import { memoryNode } from "./nodes/MemoryNode";
 
 export const builder = new StateGraph(GraphState)
+  .addNode("resolve_split", async (state) => ({
+    ...(await checkoutNode(state)),
+    splitChoice: null,
+  }))
+  .addConditionalEdges("resolve_split", (s) => (s.shareCard ? "reply" : END))
+  .addNode("new_turn", () => ({ splitChoice: null }))
+  .addConditionalEdges(START, (s) =>
+    !s.repeat && splitSelection(s) ? "resolve_split" : "new_turn",
+  )
 
   .addNode("cart_edit", cartEditNode)
   .addEdge("cart_edit", END)
@@ -38,11 +47,11 @@ export const builder = new StateGraph(GraphState)
   .addNode("memory", memoryNode)
   .addNode("checkout", checkoutNode)
   .addConditionalEdges("checkout", (s) =>
-    s.lastResponse ? "reply" : "classify_target",
+    s.clarification ? END : s.lastResponse ? "reply" : "classify_target",
   )
   .addNode("command", shoppingCommandNode)
   .addConditionalEdges("command", (s) =>
-    s.lastResponse ? "reply" : "classify_target",
+    s.clarification ? END : s.lastResponse ? "reply" : "classify_target",
   )
 
   .addNode("supervisor", supervisorNode)
@@ -53,7 +62,8 @@ export const builder = new StateGraph(GraphState)
   .addConditionalEdges("catalog_term", (state) =>
     state.lastResponse ? "reply" : "classify_target",
   )
-  .addConditionalEdges(START, ({ message }) => {
+  .addConditionalEdges("new_turn", ({ message, repeat }) => {
+    if (repeat) return "command";
     if (gratitudeTarget(message)) return "gratitude";
     if (addressesHousemate(message)) return "classify_target";
     if (productLinks(message).length) return "links";

@@ -110,10 +110,11 @@ export async function stream(
   threadId: string,
   dispatch: (e: ChatStreamEvent) => void,
   signal: AbortSignal,
+  replyToId?:string,
 ) {
   const response = await request(
     "get-ai-response",
-    { message, threadId },
+    { message, threadId,replyToId },
     "POST",
     signal,
   );

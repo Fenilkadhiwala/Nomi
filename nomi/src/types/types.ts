@@ -1,4 +1,6 @@
 export interface ChatMessageMetadata extends Partial<GroupSystemMessageMetadata> {
+  quote?: {id:string;author:string;content:string};
+  mentions?: number[];
   shareCard?: import("../services/share-card").ShareCard;
   cartSnapshot?: import("../services/expense.service").Basket;
   suggestions?: import("../lib/graph/state").PendingProductGroup[];

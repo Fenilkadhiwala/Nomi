@@ -21,6 +21,7 @@ const chatRequestSchema = z
       .min(1, "Message cannot be empty.")
       .max(10000, "Message is too long."),
 
+    replyToId: z.string().regex(/^[1-9]\d{0,17}$/).optional(),
     threadId: z
       .string()
       .regex(/^group_([1-9]\d*)$/, "Invalid group conversation ID."),
@@ -69,7 +70,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { message, threadId } = parsed.data;
+    const { message, threadId, replyToId } = parsed.data;
 
     const groupId = Number(threadId.replace("group_", ""));
 
@@ -130,6 +131,7 @@ export async function POST(req: NextRequest) {
               String(user?.id),
               threadId,
               send,
+              replyToId,
             );
 
             send({

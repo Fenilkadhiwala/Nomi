@@ -13,11 +13,15 @@ import {
   Keyboard,
   View,
   TextInput,
+  Pressable,
+  ScrollView,
   Text,
   Image,
 } from "react-native";
 import {
   ArrowUp,
+  Reply,
+  X,
   ArrowDown,
   Copy,
   Check,
@@ -511,12 +515,22 @@ export function Chat({
       requestAnimationFrame(scroll);
     }
   }, [visible, history]);
+  const [reply, setReply] = useState<ChatMessage>();
+  const input = useRef<React.ComponentRef<typeof TextInput>>(null);
+  useEffect(() => setReply(undefined), [thread]);
+  const author = (m: ChatMessage) =>
+    m.role === "assistant"
+      ? "Nomi"
+      : (members.find((p) => p.user_id === Number(m.sender_id))?.name ??
+        "Member");
+  const mention = draft.match(/(?:^|\s)@([\p{L}\d_-]*)$/u);
   async function send(text: string) {
     if (!text.trim() || abort.current || loading || shop.busy) return;
     const controller = new AbortController();
     abort.current = controller;
     stop();
     write("");
+    setReply(undefined);
     sendState(true);
     fail("");
     Keyboard.dismiss();
@@ -531,11 +545,15 @@ export function Chat({
           merge(e);
         },
         controller.signal,
+        reply ? String(reply.id) : undefined,
       );
     } catch (e) {
       if (active.current) {
         fail(errorText(e));
-        if (!saved) write((d) => d || text);
+        if (!saved) {
+          write((d) => d || text);
+          setReply(reply);
+        }
       }
     } finally {
       abort.current = null;
@@ -570,7 +588,51 @@ export function Chat({
               justifyContent: "flex-end",
             }}
             renderItem={({ item }) => (
-              <Bubble shop={shop} go={go} members={members} item={item} />
+              <View>
+                {item.metadata?.quote && (
+                  <View
+                    style={{
+                      borderLeftWidth: 3,
+                      borderColor: c.blue,
+                      padding: 8,
+                      backgroundColor: c.lilac,
+                      borderRadius: 8,
+                      marginBottom: 5,
+                    }}
+                  >
+                    <T bold color={c.blue} size={12}>
+                      {item.metadata.quote.author}
+                    </T>
+                    <Text numberOfLines={2}>{item.metadata.quote.content}</Text>
+                  </View>
+                )}
+                <Bubble shop={shop} go={go} members={members} item={item} />
+                {item.role !== "system" && !item.metadata?.is_streaming && (
+                  <Pressable
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel={"Reply to " + author(item)}
+                    onPress={() => {
+                      setReply(item);
+                      input.current?.focus();
+                    }}
+                    style={{
+                      alignSelf:
+                        Number(item.sender_id) === shop.user
+                          ? "flex-end"
+                          : "flex-start",
+                      padding: 5,
+                      flexDirection: "row",
+                      gap: 4,
+                    }}
+                  >
+                    <Reply size={15} color={c.sub} />
+                    <T size={12} color={c.sub}>
+                      Reply
+                    </T>
+                  </Pressable>
+                )}
+              </View>
             )}
             ListHeaderComponent={
               <View style={s.stack}>
@@ -642,6 +704,60 @@ export function Chat({
         </View>
       )}
       <View style={{ paddingHorizontal: 13, paddingVertical: 8 }}>
+        {reply && (
+          <View
+            style={[
+              s.row,
+              {
+                padding: 10,
+                borderRadius: 12,
+                backgroundColor: c.lilac,
+                marginBottom: 6,
+              },
+            ]}
+          >
+            <View style={s.fill}>
+              <T bold color={c.blue} size={13}>
+                Replying to {author(reply)}
+              </T>
+              <Text numberOfLines={2}>{reply.content}</Text>
+            </View>
+            <Pressable
+              accessibilityLabel="Cancel reply"
+              hitSlop={10}
+              onPress={() => setReply(undefined)}
+            >
+              <X size={20} color={c.blue} />
+            </Pressable>
+          </View>
+        )}
+        {mention && (
+          <ScrollView
+            keyboardShouldPersistTaps="always"
+            style={{ maxHeight: 165 }}
+          >
+            {["Nomi", ...members.map((m) => m.name)]
+              .filter((name) =>
+                name.toLowerCase().startsWith(mention[1].toLowerCase()),
+              )
+              .map((name, i) => (
+                <Pressable
+                  key={i}
+                  style={{ padding: 12 }}
+                  onPress={() => {
+                    write(
+                      draft.slice(0, draft.lastIndexOf("@")) + "@" + name + " ",
+                    );
+                    input.current?.focus();
+                  }}
+                >
+                  <T bold color={c.blue}>
+                    @{name}
+                  </T>
+                </Pressable>
+              ))}
+          </ScrollView>
+        )}
         <View
           style={[
             s.row,
@@ -657,6 +773,7 @@ export function Chat({
           ]}
         >
           <TextInput
+            ref={input}
             accessibilityLabel="Message"
             autoCapitalize="sentences"
             placeholder={"Message " + group.name + "…"}

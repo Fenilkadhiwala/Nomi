@@ -10,14 +10,35 @@ import {
   type ShareCard,
 } from "@/src/services/share-card";
 import { createAgentContext } from "@/src/types/agentContext";
+import { cartMatches, clarifyProduct } from "@/src/services/matching";
 import { requireConversationContext } from "@/src/lib/memory/conversationContext";
 import type { State } from "../state";
+import { commandText } from "@/src/services/shopping-intent";
+import { productWords } from "@/src/services/matching";
+
+export function splitSelection(state: State) {
+  const choice = state.splitChoice;
+  if (!choice || choice.expires < Date.now()) return null;
+  const text = commandText(state.message)
+    .replace(/^the /, "")
+    .replace(/ one$/, "");
+  const ordinal = ["first", "second", "third", "fourth", "fifth"].indexOf(text);
+  if (ordinal >= 0) return choice.options[ordinal] ?? null;
+  if (/^(?:option )?[1-9]\d?$/.test(text))
+    return choice.options[Number(text.replace("option ", "")) - 1] ?? null;
+  const terms = productWords(text);
+  if (!terms.length || /[?@]/.test(text)) return null;
+  const matches = choice.options.filter((o) =>
+    terms.every((w) => productWords(o.name).includes(w)),
+  );
+  return matches.length === 1 ? matches[0] : null;
+}
 
 // Resume the group checkout from an authenticated human turn. Never convert
 // model-generated text or another member's promise into payment authority.
 export async function checkoutNode(state: State): Promise<Partial<State>> {
+  const chosen = splitSelection(state);
   const cmd = checkoutCommand(state.message);
-  if (!cmd) return { lastResponse: "" };
   const ctx = createAgentContext(state.groupId, Number(state.senderId));
   const { currentUser, group, currentMessageId } = requireConversationContext();
   if (currentUser.id !== ctx.userId || group.id !== ctx.groupId)
@@ -30,7 +51,37 @@ export async function checkoutNode(state: State): Promise<Partial<State>> {
     ...answer(usd(shareCard.total)),
     shareCard,
   });
+  const clarify = (question: string) => ({
+    ...answer("No cart change. " + question),
+    clarification: true,
+  });
   try {
+    if (chosen && state.splitChoice) {
+      const { basket, version } = await shopping(ctx);
+      if (version !== state.splitChoice.version)
+        return clarify(
+          "The cart changed. Please repeat the split with the product you want.",
+        );
+      const onlyLines = basket.lines
+        .filter((l) => l.productId === chosen.productId)
+        .map((l) => l.id);
+      const ids = state.splitChoice.memberIds;
+      const updated = await shopping(ctx, {
+        kind: "cart_split",
+        version,
+        onlyLines,
+        exceptions: ids
+          ? onlyLines.map((line) => ({ line, memberIds: ids }))
+          : [],
+      });
+      return summary(
+        cartShares(
+          updated.basket,
+          onlyLines.length === 1 ? onlyLines[0] : undefined,
+        ),
+      );
+    }
+    if (!cmd) return { lastResponse: "" };
     if (cmd.kind === "report") {
       if (!cmd.cents || cmd.order === 0)
         return answer("Check the amount and order number.");
@@ -54,6 +105,10 @@ export async function checkoutNode(state: State): Promise<Partial<State>> {
       return summary(orderShares(order, result.posted));
     }
     const view = await shopping(ctx);
+    if (cmd.kind === "split_view")
+      return view.basket.lines.length
+        ? summary(cartShares(view.basket, undefined, true))
+        : answer("The group cart is empty.");
     if (cmd.kind === "cart_view") {
       if (!view.basket.lines.length) return answer("The group cart is empty.");
       return {
@@ -68,37 +123,27 @@ export async function checkoutNode(state: State): Promise<Partial<State>> {
       const { lines, members } = view.basket;
       const exceptions: { line: number; memberIds: number[] }[] = [];
       const targeted = new Set<number>();
-      const normalize = (s: string) =>
-        s
-          .toLowerCase()
-          .replace(/[^\p{L}\p{N}]+/gu, " ")
-          .trim();
       for (const { terms, names } of cmd.exceptions) {
         const everyone = /^(?:everyone|all|the group)$/.test(names);
         const ids = everyone
           ? undefined
           : resolveSplitMembers(names, members, ctx.userId);
         if (!everyone && !ids)
-          return answer(
-            "No cart change. Which group members should share " +
+          return clarify(
+            "Who should share " +
               terms.join(" and ") +
-              "? Please use their full names.",
+              "? Tag the members with @ or use their full names.",
           );
         for (const term of terms) {
-          const key = normalize(term);
-          const matches = lines.filter(
-            (l) =>
-              key && (" " + normalize(l.name) + " ").includes(" " + key + " "),
-          );
+          const matches = cartMatches(lines, term);
           if (
             !matches.length ||
-            new Set(matches.map((l) => l.productId)).size > 1 ||
-            matches.some((l) => targeted.has(l.id))
+            new Set(matches.map((l) => l.productId)).size > 1
           )
-            return answer(
-              "No cart change. Which product do you mean by " +
-                term +
-                "? Use its exact name and brand.",
+            return clarify(clarifyProduct(term, matches));
+          if (matches.some((l) => targeted.has(l.id)))
+            return clarify(
+              "Which people should share " + term + "? It was listed twice.",
             );
           for (const l of matches) {
             targeted.add(l.id);
@@ -136,11 +181,13 @@ export async function checkoutNode(state: State): Promise<Partial<State>> {
         return { lastResponse: "" };
       if (
         (!everyone &&
-          (!memberIds || (!cmd.assignment && memberIds.length < 2))) ||
+          (!memberIds || (cmd.includeSender && memberIds.length < 2))) ||
         (cmd.excludeSender && (everyone || memberIds?.includes(ctx.userId)))
       )
-        return answer(
-          "No cart change. Which members should share it? Please use their full names.",
+        return clarify(
+          "Who should share " +
+            cmd.term +
+            "? Tag the members with @ or use their full names.",
         );
       const recent =
         /^(?:this|that|it|this one|that one|this item|that item|last item|last one)$/.test(
@@ -150,29 +197,55 @@ export async function checkoutNode(state: State): Promise<Partial<State>> {
         return answer(
           "Which item should I split? Please use the product name.",
         );
-      const normalize = (s: string) =>
-        s
-          .toLowerCase()
-          .replace(/[^\p{L}\p{N}]+/gu, " ")
-          .trim();
-      const term = normalize(cmd.term);
-      const matches = lines.filter(
-        (l) =>
-          l.owner === ctx.userId &&
-          term &&
-          (" " + normalize(l.name) + " ").includes(" " + term + " "),
-      );
-      if (!recent && matches.length !== 1)
-        return answer(
-          "No cart change. Please give the exact product name and brand from your cart.",
+      if (state.quotedTerm === "")
+        return clarify("Which product in that message should I split?");
+      if (!recent || state.quotedTerm) {
+        const term = state.quotedTerm ?? cmd.term;
+        const matches = cartMatches(lines, term);
+        const options = Array.from(
+          new Map(
+            matches.map(({ productId, name }) => [
+              productId,
+              { productId, name },
+            ]),
+          ).values(),
         );
+        if (!options.length) return clarify(clarifyProduct(term, matches));
+        if (options.length > 1)
+          return {
+            ...clarify(
+              "Which " +
+                term +
+                " do you mean?\n" +
+                options.map((o, i) => i + 1 + ". " + o.name).join("\n"),
+            ),
+            splitChoice: {
+              options,
+              version: view.version,
+              memberIds,
+              expires: Date.now() + 300000,
+            },
+          };
+        const updated = await shopping(ctx, {
+          kind: "cart_split",
+          version: view.version,
+          onlyLines: matches.map((l) => l.id),
+          exceptions: memberIds
+            ? matches.map((l) => ({ line: l.id, memberIds }))
+            : [],
+        });
+        return summary(
+          cartShares(
+            updated.basket,
+            matches.length === 1 ? matches[0].id : undefined,
+          ),
+        );
+      }
       const result = await shopping(ctx, {
         kind: "share_line",
         version: view.version,
         memberIds,
-        ...(recent
-          ? { sourceMessage: Number(currentMessageId) }
-          : { line: matches[0].id }),
+        sourceMessage: Number(currentMessageId),
       });
       return summary(cartShares(result.basket, result.sharedLineId));
     }

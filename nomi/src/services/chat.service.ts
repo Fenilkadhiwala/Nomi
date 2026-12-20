@@ -1,4 +1,5 @@
 import { after } from "next/server";
+import {chatReference} from "./chat-reference";
 import { pushChat } from "./chat-push";
 import { getCompiledGraph } from "../lib/graph/graph";
 
@@ -107,6 +108,7 @@ export async function getChatResponse(
   senderId: string,
   threadId: string,
   onEvent?: ChatServiceListener,
+  replyToId?:string,
 ) {
   const text = message.trim();
 
@@ -128,6 +130,7 @@ export async function getChatResponse(
   const agentContext = createAgentContext(groupId, Number(senderId));
 
   await verifyGroupMembership(groupId, senderId);
+  const reference=await chatReference(threadId,groupId,text,replyToId);
 
   // =========================================
   // 1. SAVE HUMAN MESSAGE
@@ -139,10 +142,10 @@ export async function getChatResponse(
           thread_id,
           sender_id,
           role,
-          content
+          content,metadata
         )
 
-        VALUES ($1, $2, 'user', $3)
+        VALUES ($1, $2, 'user', $3,$4::jsonb)
 
         RETURNING
           id,
@@ -153,7 +156,7 @@ export async function getChatResponse(
           metadata,
           created_at
       `,
-    [threadId, senderId, text],
+    [threadId, senderId, text, JSON.stringify(reference.metadata)],
   );
 
   const userMessage = userInsert.rows[0];
@@ -231,6 +234,9 @@ export async function getChatResponse(
             return graph.invoke(
               {
                 message: text,
+                clarification: false,
+                quotedTerm: "quotedTerm" in reference ? reference.quotedTerm ?? null : null,
+                repeat: reference.repeat ?? null,
 
                 senderId,
 

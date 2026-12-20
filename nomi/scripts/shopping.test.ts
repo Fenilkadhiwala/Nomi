@@ -591,9 +591,9 @@ test(
         (await chat(1, "Split Soan Papdi with Fenil")).lastResponse!,
         /full names/,
       );
-      assert.match(
-        (await chat(2, "Split Soan Papdi with Nabhi Shah")).lastResponse!,
-        /exact product/,
+      assert.equal(
+        (await chat(2, "Split Soan Papdi with Nabhi Shah")).shareCard?.kind,
+        "estimate",
       );
       await db.query(
         "INSERT INTO messages(thread_id,sender_id,role,content) VALUES('group_1','1','user','Another question')",
@@ -644,6 +644,50 @@ test(
       assert.equal(listed.cartSnapshot?.lines.length, 8);
       assert.ok(listed.cartSnapshot?.lines.every((l) => l.imageUrl));
       assert.equal(split(listed.cartSnapshot!).total, 6250);
+      await db.query("UPDATE products SET name='Rye Bread' WHERE id=20");
+      const beforeChoice = await shopping(a);
+      const question = await chat(1, "bread for me");
+      assert.ok(question.splitChoice);
+      assert.match(question.lastResponse!, /Rye Bread/);
+      assert.match(question.lastResponse!, /Classic White Bread/);
+      assert.equal((await shopping(a)).version, beforeChoice.version);
+      const followUp = await conversationContextStorage.run(
+        { currentUser: { id: 1 }, group: { id: 1 } } as ConversationContext,
+        () =>
+          checkoutNode({
+            groupId: 1,
+            senderId: "1",
+            message: "the second one",
+            splitChoice: question.splitChoice,
+          } as State),
+      );
+      assert.ok(followUp.shareCard?.kind === "estimate");
+      assert.equal(
+        followUp.shareCard.allocations[0].product,
+        "Classic White Bread",
+      );
+      assert.deepEqual(
+        (await shopping(a)).basket.lines[0],
+        beforeChoice.basket.lines[0],
+      );
+      await db.query("UPDATE products SET name='Paper Towels' WHERE id=20");
+      const partial = await chat(1, "Bread for me, eggs for me and @Fenil 42");
+      assert.equal(partial.shareCard?.kind, "estimate");
+      const preview = await shopping(a);
+      assert.deepEqual(preview.basket.lines[3].memberIds, [1]);
+      assert.deepEqual(preview.basket.lines[4].memberIds, [1, 3]);
+      assert.deepEqual(preview.basket.lines[5], listed.cartSnapshot!.lines[5]);
+      const currentEstimate = (
+        await chat(1, "Show me expenese spliting so far for this order")
+      ).shareCard;
+      assert.ok(currentEstimate?.kind === "estimate");
+      assert.equal(currentEstimate.allocations.length, 8);
+      assert.equal(
+        currentEstimate.shares.reduce((n, m) => n + m.cents, 0),
+        6250,
+      );
+      assert.equal((await shopping(a)).version, preview.version);
+      await chat(1, "Bread and eggs for everyone");
       await chat(
         2,
         "Okay Nomi, you can place the order. I will pay for this one",
@@ -1235,6 +1279,98 @@ test("replayed product choice fails before writing another cart line", async (t)
 import { orderShares } from "../src/services/share-card";
 import { transition } from "../src/agents/payment/PaymentAgent";
 import { checkoutNode } from "../src/lib/graph/nodes/CheckoutNode";
+import { cartMatches } from "../src/services/matching";
+import { chatReference } from "../src/services/chat-reference";
+
+test("short labels, complete labels, typos and ambiguous household names", () => {
+  const group = [
+    { id: 1, name: "Jay Patel" },
+    { id: 2, name: "Riya Shah" },
+    { id: 3, name: "Fenil Kadhiwala" },
+  ];
+  const lines = [
+    "Sara Lee Artesano Bread 20 oz loaf",
+    "Silk Almond Milk Original 1/2 gal",
+    "Wonder Bread",
+  ].map((name, id) => ({
+    id,
+    productId: id,
+    name,
+    owner: 3,
+    unit: 399,
+    quantity: 1,
+    shared: false,
+  }));
+  assert.equal(cartMatches(lines, "bread").length, 2);
+  assert.deepEqual(cartMatches(lines, "Sara Lee Artesano Bread"), [lines[0]]);
+  assert.deepEqual(cartMatches(lines, "also silk almond milk"), [lines[1]]);
+  assert.deepEqual(cartMatches(lines, "Silk almond milk original 1/2 gal"), [
+    lines[1],
+  ]);
+  assert.deepEqual(resolveSplitMembers("me and Riyah", group, 1), [1, 2]);
+  assert.deepEqual(
+    resolveSplitMembers("these 2 @Riya Shah and Fenli", group, 1),
+    [2, 3],
+  );
+  assert.equal(
+    resolveSplitMembers("Riya", group.concat({ id: 4, name: "Riya Patel" }), 1),
+    undefined,
+  );
+  assert.equal(
+    resolveSplitMembers("Ria", group.concat({ id: 4, name: "Rina Patel" }), 1),
+    undefined,
+  );
+  for (const text of [
+    "bread for me milk for riya",
+    "Nomi split bread for me and milk for Jay",
+  ])
+    assert.equal(checkoutCommand(text)?.kind, "cart_split");
+});
+test("quotes are scoped to the thread and repeat only a selected grocery", async (t) => {
+  t.mock.method(pool, "query", async (sql: string, args: unknown[]) => {
+    if (sql.includes("household_group_members"))
+      return { rows: [{ id: 7, name: "Riya Shah" }] };
+    if (sql.includes("nomi_product_picks"))
+      return {
+        rows: [{ id: 18, name: "Amul Butter 100 g", price_cents: 499 }],
+      };
+    assert.match(sql, /m.thread_id=\$1 AND m.id=\$2/);
+    return {
+      rows:
+        args[0] === "group_1"
+          ? [
+              {
+                author: "Jay",
+                role: "user",
+                content: "Add two of Amul Butter 100 g",
+              },
+            ]
+          : [],
+    };
+  });
+  const repeated = await chatReference("group_1", 1, "Nomi add this", "22");
+  assert.equal(repeated.repeat?.items[0].quantity, 2);
+  assert.equal(repeated.metadata.quote?.author, "Jay");
+  const tagged = await chatReference(
+    "group_1",
+    1,
+    "@Riya Shah are you home?",
+    "22",
+  );
+  assert.deepEqual(tagged.metadata.mentions, [7]);
+  assert.equal(tagged.repeat, undefined);
+  const split = await chatReference(
+    "group_1",
+    1,
+    "split this for me and Riya",
+    "22",
+  );
+  assert.ok("quotedTerm" in split && split.quotedTerm === "Amul Butter 100 g");
+  await assert.rejects(
+    chatReference("group_2", 2, "Nomi add this", "22"),
+    /unavailable/,
+  );
+});
 import {
   reconcile,
   signedPayload,
@@ -1851,11 +1987,14 @@ test("comma-free additions preserve quantities, multiword products and recipient
     parseAdd("Also add milk, onions and tomatoes.", people, 3)?.items,
     order?.items?.slice(0, 3),
   );
-  assert.deepEqual(parseAdd("add two almond milk 3 onions bread", people, 3)?.items, [
-    { itemHint: "almond milk", quantity: 2 },
-    { itemHint: "onions", quantity: 3 },
-    { itemHint: "bread", quantity: 1 },
-  ]);
+  assert.deepEqual(
+    parseAdd("add two almond milk 3 onions bread", people, 3)?.items,
+    [
+      { itemHint: "almond milk", quantity: 2 },
+      { itemHint: "onions", quantity: 3 },
+      { itemHint: "bread", quantity: 1 },
+    ],
+  );
   assert.equal(parseAdd("add Sara Lee bread", people, 3)?.items?.length, 1);
 });
 
@@ -1866,13 +2005,19 @@ test("equal sharing covers the current cart without inventing exceptions", () =>
     "Split all items in the cart evenly",
     "Share everything equally among all of us",
   ]) {
-    assert.deepEqual(checkoutCommand(request), { kind: "cart_split", exceptions: [] });
+    assert.deepEqual(checkoutCommand(request), {
+      kind: "cart_split",
+      exceptions: [],
+    });
   }
   for (const request of [
     "Split everything in common equally except milk",
     "Should we split everything in common equally?",
     "Don't split everything in common equally",
   ]) {
-    assert.notDeepEqual(checkoutCommand(request), { kind: "cart_split", exceptions: [] });
+    assert.notDeepEqual(checkoutCommand(request), {
+      kind: "cart_split",
+      exceptions: [],
+    });
   }
 });

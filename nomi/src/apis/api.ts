@@ -45,6 +45,7 @@ export async function getAIResponseStream(
   message: string,
   threadId: string,
   onEvent?: (event: ChatStreamEvent) => void,
+  replyToId?:string,
 ): Promise<ChatStreamResult> {
   const response = await fetch("/api/get-ai-response", {
     method: "POST",
@@ -59,6 +60,7 @@ export async function getAIResponseStream(
     body: JSON.stringify({
       message,
       threadId,
+      replyToId,
     }),
   });
 

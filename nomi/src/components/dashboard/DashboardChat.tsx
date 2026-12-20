@@ -2,7 +2,12 @@
 import { choiceCaption } from "@/src/lib/graph/productChoices";
 import styles from "./ShoppingChat.module.css";
 import { CheckoutCard } from "./CheckoutCard";
-import { SharePreview, CartPreview, ChatChoices, type Panel } from "../Shopping";
+import {
+  SharePreview,
+  CartPreview,
+  ChatChoices,
+  type Panel,
+} from "../Shopping";
 
 import {
   ActionIcon,
@@ -312,12 +317,13 @@ function ChatConversation({
   const [messages, setMessages] = useState<ChatMessage[]>([]);
 
   const [members, setMembers] = useState<BuddyGroupMember[]>([]);
+  const [reply, setReply] = useState<ChatMessage>();
 
   const [loading, setLoading] = useState(false);
 
   const [loadingMessages, setLoadingMessages] = useState(true);
 
-  const [liveIds,setLiveIds]=useState<Set<string>>(()=>new Set());
+  const [liveIds, setLiveIds] = useState<Set<string>>(() => new Set());
   const [streamingMessages, setStreamingMessages] = useState<
     Record<string, StreamingChatMessage>
   >({});
@@ -477,7 +483,9 @@ function ChatConversation({
       const streamId = getMessageStreamId(incoming);
 
       if (incoming.role === "assistant" && streamId) {
-        setLiveIds(ids=>ids.has(streamId)?ids:new Set([...ids,streamId].slice(-40)))
+        setLiveIds((ids) =>
+          ids.has(streamId) ? ids : new Set([...ids, streamId].slice(-40)),
+        );
         markStreamCompleted(streamId);
       }
 
@@ -1197,7 +1205,7 @@ function ChatConversation({
   // ===================================================
 
   const handleSend = useCallback(
-    async (value: string) => {
+    async (value: string, replyToId?: string) => {
       const text = value.trim();
 
       if (!text || !threadId || sendingRef.current || loadingMessages) {
@@ -1327,7 +1335,7 @@ function ChatConversation({
         // The callback is executed as each
         // NDJSON event arrives from the server.
 
-        await getAIResponseStream(text, sentThreadId, onEvent);
+        await getAIResponseStream(text, sentThreadId, onEvent, replyToId);
 
         if (!mountedRef.current) {
           return;
@@ -1429,10 +1437,7 @@ function ChatConversation({
 
   const hasHistory = visibleMessages.some((m) => m.role !== "system");
   const quickActions = (
-    <nav
-      aria-label="Shopping shortcuts"
-      className={styles.actions}
-    >
+    <nav aria-label="Shopping shortcuts" className={styles.actions}>
       {[
         { title: "Browse bread", icon: "🍞", run: () => handleSend("Bread") },
         { title: "Find butter", icon: "🧈", run: () => handleSend("Butter") },
@@ -1611,16 +1616,25 @@ function ChatConversation({
 
             const choices = isAssistant
               ? message.metadata?.suggestions?.filter(
-                  (c) => c.groupId === Number(groupId) && c.products.length &&
+                  (c) =>
+                    c.groupId === Number(groupId) &&
+                    c.products.length &&
                     c.sourceMessageId != null &&
-                    String(c.sourceMessageId) === String(message.metadata?.reply_to_message_id),
+                    String(c.sourceMessageId) ===
+                      String(message.metadata?.reply_to_message_id),
                 )
               : undefined;
-            const shareCard = isAssistant ? message.metadata?.shareCard : undefined;
-            const cardOnly = (shareCard || message.metadata?.cartSnapshot) && /^\$[\d,]+\.\d{2}$/.test(message.content);
-            const caption = cardOnly ? "" : isAssistant
-              ? choiceCaption(message.content, choices)
-              : message.content;
+            const shareCard = isAssistant
+              ? message.metadata?.shareCard
+              : undefined;
+            const cardOnly =
+              (shareCard || message.metadata?.cartSnapshot) &&
+              /^\$[\d,]+\.\d{2}$/.test(message.content);
+            const caption = cardOnly
+              ? ""
+              : isAssistant
+                ? choiceCaption(message.content, choices)
+                : message.content;
             const isMine =
               !isAssistant && String(message.sender_id) === senderId;
 
@@ -1709,6 +1723,37 @@ function ChatConversation({
                     alignItems: isMine ? "flex-end" : "flex-start",
                   }}
                 >
+                  {message.metadata?.quote && (
+                    <Box
+                      p="xs"
+                      style={{
+                        borderLeft: "3px solid " + GREEN,
+                        background: "#eff6f4",
+                      }}
+                    >
+                      <Text size="xs" fw={700}>
+                        {message.metadata.quote.author}
+                      </Text>
+                      <Text lineClamp={2} size="sm">
+                        {message.metadata.quote.content}
+                      </Text>
+                    </Box>
+                  )}
+                  {!isStreaming && (
+                    <button
+                      type="button"
+                      style={{
+                        color: GREEN,
+                        background: "transparent",
+                        border: 0,
+                        cursor: "pointer",
+                        padding: 6,
+                      }}
+                      onClick={() => setReply(message)}
+                    >
+                      ↩ Reply
+                    </button>
+                  )}
                   {!isAssistant && (
                     <Text px={5} fz={12} fw={650} c={MUTED}>
                       {senderName}
@@ -1716,7 +1761,14 @@ function ChatConversation({
                   )}
 
                   {isAssistant ? (
-                    <div className={styles.nomiBubble} data-choices={Boolean(choices?.length || shareCard || message.metadata?.cartSnapshot)}>
+                    <div
+                      className={styles.nomiBubble}
+                      data-choices={Boolean(
+                        choices?.length ||
+                        shareCard ||
+                        message.metadata?.cartSnapshot,
+                      )}
+                    >
                       <Text fz={12} fw={700} c={GREEN} pr={32} mb={4}>
                         {senderName}
                       </Text>
@@ -1726,12 +1778,16 @@ function ChatConversation({
                         <NomiResponse
                           content={caption}
                           streaming={isStreaming}
-                          animate={!!streamId&&liveIds.has(streamId)}
+                          animate={!!streamId && liveIds.has(streamId)}
                           onUpdate={scrollToBottom}
                         />
                       ) : null}
                       {shareCard && (
-                        <SharePreview card={shareCard} user={Number(user.id)} openOrders={() => openShopping("Orders")} />
+                        <SharePreview
+                          card={shareCard}
+                          user={Number(user.id)}
+                          openOrders={() => openShopping("Orders")}
+                        />
                       )}
                       {message.metadata?.cartSnapshot && (
                         <CartPreview basket={message.metadata.cartSnapshot} />
@@ -1822,7 +1878,18 @@ function ChatConversation({
               {quickActions}
             </section>
           )}
-          {groupId&&!loadingMessages&&<CheckoutCard key={groupId} group={groupId} user={Number(user.id)} revision={visibleMessages.at(-1)?.id?.toString()} send={handleSend} disabled={loading} scroll={scrollToBottom} openCart={()=>openShopping("Cart")}/>}
+          {groupId && !loadingMessages && (
+            <CheckoutCard
+              key={groupId}
+              group={groupId}
+              user={Number(user.id)}
+              revision={visibleMessages.at(-1)?.id?.toString()}
+              send={handleSend}
+              disabled={loading}
+              scroll={scrollToBottom}
+              openCart={() => openShopping("Cart")}
+            />
+          )}
           {showThinking && (
             <Flex
               align="flex-start"
@@ -1896,8 +1963,24 @@ function ChatConversation({
               <ArrowDownIcon size={19} weight="bold" color={GREEN} />
             </ActionIcon>
           )}
+          {reply && reply.thread_id === threadId && (
+            <Box p="xs" bg="#eff6f4">
+              <button onClick={() => setReply(undefined)}>Cancel reply</button>
+              <Text lineClamp={2}>{reply.content}</Text>
+            </Box>
+          )}
           <MessageComposer
-            onSend={handleSend}
+            key={threadId}
+            names={["Nomi", ...members.map((m) => m.name)]}
+            onSend={(value) => {
+              setReply(undefined);
+              return handleSend(
+                value,
+                reply && reply.thread_id === threadId
+                  ? String(reply.id)
+                  : undefined,
+              );
+            }}
             sending={loading}
             disabled={!threadId || loadingMessages}
             groupName={groupName}

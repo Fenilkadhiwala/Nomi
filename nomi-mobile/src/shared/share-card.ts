@@ -6,10 +6,14 @@ import {
   type Receipt,
 } from "./expense.service";
 
-export function cartShares(basket: Basket, changedLine?: number) {
+export function cartShares(
+  basket: Basket,
+  changedLine?: number,
+  detailed = false,
+) {
   const { total, shares } = split(basket);
   const lines = basket.lines.filter((l) =>
-    changedLine ? l.id === changedLine : !!l.memberIds,
+    changedLine ? l.id === changedLine : detailed || !!l.memberIds,
   );
   return {
     kind: "estimate" as const,
@@ -18,7 +22,13 @@ export function cartShares(basket: Basket, changedLine?: number) {
     scope: changedLine ? ("item" as const) : ("cart" as const),
     everyoneCount: basket.lines.filter((l) => l.shared && !l.memberIds).length,
     allocations: lines.map((l) => ({
-      product: l.name,
+      product: detailed
+        ? l.quantity +
+          " × " +
+          l.name +
+          " · $" +
+          ((l.quantity * l.unit) / 100).toFixed(2)
+        : l.name,
       people: shares
         .filter((m) =>
           l.shared
@@ -43,5 +53,4 @@ export function orderShares(order: Receipt, postedNow = false) {
   };
 }
 export type ShareCard =
-  | ReturnType<typeof cartShares>
-  | ReturnType<typeof orderShares>;
+  ReturnType<typeof cartShares> | ReturnType<typeof orderShares>;

@@ -21,6 +21,7 @@ export function addressesHousemate(message: string) {
     .toLowerCase()
     .replace(/^(?:hi|hey)[, ]+/, "");
   if (/\bnomi\b/.test(text)) return false;
+  if(text.startsWith("@"))return true;
   if (/^(?:guys|folks|team)\b/.test(text)) return true;
   const address = text.match(
     /^@?([^,\n:]+?)(?:[,:]|\s+(?:can|could|will|would) you\b)/,

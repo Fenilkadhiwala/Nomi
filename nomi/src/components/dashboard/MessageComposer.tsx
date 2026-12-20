@@ -8,6 +8,7 @@ import { ArrowUpIcon } from "@phosphor-icons/react";
 import { useState, type KeyboardEvent } from "react";
 
 interface MessageComposerProps {
+  names?: string[];
   onSend: (message: string) => Promise<void> | void;
   sending?: boolean;
   disabled?: boolean;
@@ -15,12 +16,14 @@ interface MessageComposerProps {
 }
 
 export function MessageComposer({
+  names = [],
   onSend,
   sending = false,
   disabled = false,
   groupName,
 }: MessageComposerProps) {
   const [message, setMessage] = useState("");
+  const mention = message.match(/(?:^|\s)@([\p{L}\d_-]*)$/u);
 
   const canSend = message.trim().length > 0 && !sending && !disabled;
 
@@ -62,6 +65,27 @@ export function MessageComposer({
         transition: "border-color 150ms ease, box-shadow 150ms ease",
       }}
     >
+      {mention && (
+        <Group>
+          {names
+            .filter((n) => n.toLowerCase().startsWith(mention[1].toLowerCase()))
+            .map((n, i) => (
+              <button
+                key={i}
+                type="button"
+                style={{ color: GREEN, padding: 8, cursor: "pointer" }}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() =>
+                  setMessage(
+                    message.slice(0, message.lastIndexOf("@")) + "@" + n + " ",
+                  )
+                }
+              >
+                @{n}
+              </button>
+            ))}
+        </Group>
+      )}
       <Textarea
         value={message}
         onChange={(event) => setMessage(event.currentTarget.value)}
