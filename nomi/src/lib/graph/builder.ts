@@ -32,7 +32,9 @@ export const builder = new StateGraph(GraphState)
     ...(await checkoutNode(state)),
     splitChoice: null,
   }))
-  .addConditionalEdges("resolve_split", (s) => (s.shareCard ? "reply" : END))
+  .addConditionalEdges("resolve_split", (s) =>
+    s.shareCard && !s.clarification ? "reply" : END,
+  )
   .addNode("new_turn", () => ({ splitChoice: null }))
   .addConditionalEdges(START, (s) =>
     !s.repeat && splitSelection(s) ? "resolve_split" : "new_turn",

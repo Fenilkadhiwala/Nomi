@@ -32,6 +32,14 @@ export const actionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("view") }),
   z.object({ kind: z.literal("clear"), version }),
   z.object({
+    kind: z.literal("order_split"),
+    order: id,
+    version,
+    revision: version,
+    onlyLines: z.array(id).min(1).optional(),
+    exceptions: z.array(z.object({ line: id, memberIds: participants })),
+  }),
+  z.object({
     kind: z.literal("cart_split"),
     version,
     onlyLines: z.array(id).min(1).optional(),
@@ -100,6 +108,9 @@ export type Action = z.infer<typeof actionSchema>;
 const stale = "The cart changed. Refresh and review it again.";
 export function fingerprint(b: Basket) {
   return createHash("sha256").update(JSON.stringify(b)).digest("hex");
+}
+export function orderRevision(order: Receipt) {
+  return createHash("sha256").update(JSON.stringify(order)).digest("hex");
 }
 
 async function basket(
@@ -217,6 +228,74 @@ async function execute(db: PoolClient, ctx: AgentContext, a: Action) {
       [order, userId, a.cents],
     );
     report = { name: matched[0].name, order };
+  } else if (a.kind === "order_split") {
+    // The group lock also serializes payment, expense posting and repayment.
+    const order = (await receipts(db, groupId)).find((o) => o.id === a.order);
+    if (!order || order.status === "cancelled" || order.mode === "stripe_test")
+      throw new ShoppingError("That order isn't available for split changes.");
+    if (!order.basket.members.some((m) => m.id === userId))
+      throw new ShoppingError(
+        "Only original order members can change this split.",
+      );
+    if (orderRevision(order) !== a.revision)
+      throw new ShoppingError(
+        "The order changed. Review its split and try again.",
+      );
+    if (order.expensePosted && order.payer !== userId)
+      throw new ShoppingError(
+        "Expenses are already posted. Ask the payer to make this correction for order #" +
+          order.id +
+          ".",
+      );
+    const scope = new Set(a.onlyLines ?? order.basket.lines.map((l) => l.id));
+    const exceptions = new Map(a.exceptions.map((e) => [e.line, e.memberIds]));
+    if (
+      !scope.size ||
+      exceptions.size !== a.exceptions.length ||
+      [...scope].some((id) => !order.basket.lines.some((l) => l.id === id)) ||
+      a.exceptions.some(
+        (e) =>
+          !scope.has(e.line) || !validRecipients(order.basket, e.memberIds),
+      )
+    )
+      throw new ShoppingError("Check the order items and participants.");
+    const revised = {
+      ...order.basket,
+      lines: order.basket.lines.map((l) =>
+        scope.has(l.id)
+          ? { ...l, shared: true, memberIds: exceptions.get(l.id) ?? null }
+          : l,
+      ),
+    };
+    const { shares } = split(revised, order.fee);
+    const locked = await db.query<{ member_id: number; cents: number }>(
+      "SELECT member_id,cents FROM public.nomi_repayments WHERE order_id=$1 UNION ALL SELECT member_id,cents FROM public.nomi_repayment_claims WHERE order_id=$1",
+      [order.id],
+    );
+    if (
+      locked.rows.some(
+        (r) => shares.find((s) => s.id === r.member_id)?.cents !== r.cents,
+      )
+    )
+      throw new ShoppingError(
+        "This would change a pending or settled repayment. The split was left unchanged.",
+      );
+    // Keep the original checkout basket intact. Payment copies the latest
+    // allocation into the receipt, including any actual line totals.
+    await db.query(
+      "UPDATE public.nomi_orders SET receipt=$3 WHERE group_id=$1 AND id=$2",
+      [groupId, order.id, revised],
+    );
+    if (order.expensePosted) {
+      const updated = await db.query(
+        "UPDATE public.nomi_expense_shares e SET cents=s.cents FROM jsonb_to_recordset($2::jsonb) s(id int,cents int) WHERE e.order_id=$1 AND e.member_id=s.id",
+        [order.id, JSON.stringify(shares)],
+      );
+      if (updated.rowCount !== shares.length)
+        throw new ShoppingError(
+          "Couldn't verify the saved balances. The split was left unchanged.",
+        );
+    }
   } else if (a.kind === "split" || a.kind === "confirm_split") {
     const orders = await receipts(db, groupId);
     const order = a.order ? orders.find((o) => o.id === a.order) : orders[0];

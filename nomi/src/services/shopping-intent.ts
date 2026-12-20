@@ -681,7 +681,55 @@ export function groceryList(message: string) {
   return { items, plan };
 }
 
+export function splitTarget(message: string) {
+  let text = commandText(message).replace(
+    /^(?:actually|sorry|wait|oops)[, ]+(?:@?nomi[, ]+)?/,
+    "",
+  );
+  const target =
+    /(?:^(?:(?:for|on|in|from) )?|\s(?:for|on|in|from) )(?:the )?(?:(last|latest|previous|this|placed|confirmed) order|order #?(\d{1,9}))(?=[, :]|$)/.exec(
+      text,
+    );
+  if (target)
+    text = text
+      .replace(target[0], " ")
+      .replace(/^[ ,:]+|[ ,]+$/g, "")
+      .replace(/\s+/g, " ");
+  const correction = text.match(
+    /^(?:please )?(?:add (?=.+? (?:in|into|to) (?:the )?common\b)|(?:put|make|move|mark|change|set|switch) )(?:the )?(.+?) (?:in |as |to |into )?(?:the )?common(?: split)?(?:[, ]+(?:not|instead of) (?:only |just )?(?:in |for |on )?(?:me|mine|myself|my share))?$/,
+  );
+  if (
+    correction &&
+    !/\b(?:everything|all|order|basket|cart|rest|if|unless|never|except|not|or)\b|[?;]/.test(
+      correction[1],
+    )
+  )
+    text = correction[1] + " is for everyone";
+  return {
+    text,
+    order: target?.[2]
+      ? Number(target[2])
+      : target && target[1] !== "this"
+        ? ("latest" as const)
+        : undefined,
+    correction: !!correction || !!target || text !== commandText(message),
+  };
+}
 export function checkoutCommand(message: string) {
+  const target = splitTarget(message);
+  if (target.correction || target.order !== undefined) {
+    const parsed = parseCheckout(target.text);
+    if (
+      parsed &&
+      (parsed.kind === "item_split" ||
+        parsed.kind === "cart_split" ||
+        parsed.kind === "sharing")
+    )
+      return parsed;
+  }
+  return parseCheckout(message);
+}
+function parseCheckout(message: string) {
   const t = commandText(message).replaceAll("’", "'");
   if (
     /^(?:(?:can|could|would) you )?(?:please )?(?:show(?: me)?|view|display|check|what(?:'s| is)|how (?:is|are)|give me|tell me) .*\b(?:splits?|split{1,2}ing|shares?|breakdown|divided)\b/.test(

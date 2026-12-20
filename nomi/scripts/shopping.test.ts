@@ -999,6 +999,55 @@ test(
       }
       assert.equal(memory.mock.callCount(), 0);
       assert.equal((await shopping(a)).basket.lines.length, 5);
+      // Closing checkout must not turn a split correction into a new purchase.
+      await send("Bread for me");
+      const finalCart = await shopping(a);
+      const closed = await shopping(a, await approval(finalCart.version));
+      const number = closed.orders[0].id;
+      const correction = "actually add bread in common not only in me";
+      const changedOrder = await send(correction);
+      assert.equal(changedOrder.shareCard?.kind, "estimate");
+      assert.equal(changedOrder.shareCard?.total, 4338);
+      const afterCorrection = await shopping(a);
+      assert.equal(afterCorrection.basket.lines.length, 0);
+      assert.equal(afterCorrection.orders[0].basket.lines[0].memberIds, null);
+      assert.equal(afterCorrection.orders[0].status, "placed");
+      assert.equal(afterCorrection.orders[0].expensePosted, false);
+      await shopping(a, {
+        kind: "paid",
+        order: number,
+        fee: 12,
+        totals: [600, 798, 999, 847, 996],
+      });
+      const proposalEdit = await chat(2, "bread for me");
+      assert.equal(proposalEdit.shareCard?.kind, "proposal");
+      assert.equal(proposalEdit.shareCard?.total, 4252);
+      assert.equal((await shopping(a)).orders[0].expensePosted, false);
+      await chat(1, "confirm split for order #" + number);
+      assert.match((await chat(2, correction)).lastResponse!, /payer/);
+      const amended = await send(correction);
+      assert.equal(amended.shareCard?.kind, "posted");
+      assert.equal(amended.shareCard?.total, 4252);
+      const readShares = async () =>
+        (
+          await db.query(
+            "SELECT cents FROM nomi_expense_shares WHERE order_id=$1 ORDER BY member_id",
+            [number],
+          )
+        ).rows.map((r) => r.cents);
+      assert.deepEqual(await readShares(), [1418, 1417, 1417]);
+      await shopping(a, add);
+      const untouched = (await shopping(a)).version;
+      await chat(1, "Bread for me on order #" + number);
+      assert.equal((await shopping(a)).version, untouched);
+      assert.notDeepEqual(await readShares(), [1418, 1417, 1417]);
+      await shopping(a, { kind: "receive", member: 2, order: number });
+      const settled = await readShares();
+      assert.match(
+        (await chat(1, "Make bread common for order #" + number)).lastResponse!,
+        /settled/,
+      );
+      assert.deepEqual(await readShares(), settled);
     } finally {
       await db.query("ROLLBACK");
       await db.query("DROP SCHEMA IF EXISTS " + schema + " CASCADE");

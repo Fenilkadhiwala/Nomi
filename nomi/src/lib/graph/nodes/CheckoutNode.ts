@@ -1,8 +1,15 @@
 import {
   checkoutCommand,
+  splitTarget,
   resolveSplitMembers,
 } from "@/src/services/shopping-intent";
-import { shopping, ShoppingError } from "@/src/services/order.service";
+import {
+  shopping,
+  ShoppingError,
+  orderRevision,
+  type ShoppingState,
+} from "@/src/services/order.service";
+import type { Receipt } from "@/src/services/expense.service";
 import { split, usd } from "@/src/services/expense.service";
 import {
   cartShares,
@@ -51,13 +58,70 @@ export async function checkoutNode(state: State): Promise<Partial<State>> {
     ...answer(usd(shareCard.total)),
     shareCard,
   });
+  let order: Receipt | undefined;
   const clarify = (question: string) => ({
-    ...answer("No cart change. " + question),
+    ...answer((order ? "No order change. " : "No cart change. ") + question),
     clarification: true,
   });
+  function orderSummary(o: Receipt, changed = false) {
+    const placed = o.status === "placed";
+    const shareCard = placed
+      ? cartShares(o.basket, undefined, true)
+      : orderShares(o);
+    return {
+      ...answer(
+        (changed ? "Updated split" : "Split") +
+          " for order #" +
+          o.id +
+          "." +
+          (placed
+            ? " Payment is still pending."
+            : o.expensePosted
+              ? " Balances reflect this split."
+              : " The payer can post it with “confirm split for order #" +
+                o.id +
+                "”."),
+      ),
+      shareCard,
+      clarification: true,
+    };
+  }
+  async function applySplit(
+    view: ShoppingState,
+    exceptions: { line: number; memberIds: number[] }[],
+    onlyLines?: number[],
+  ) {
+    const changes = { version: view.version, exceptions, onlyLines };
+    if (order) {
+      const result = await shopping(ctx, {
+        kind: "order_split",
+        order: order.id,
+        revision: orderRevision(order),
+        ...changes,
+      });
+      return orderSummary(
+        result.orders.find((o) => o.id === order!.id)!,
+        true,
+      );
+    }
+    const updated = await shopping(ctx, { kind: "cart_split", ...changes });
+    return summary(
+      cartShares(
+        updated.basket,
+        onlyLines?.length === 1 ? onlyLines[0] : undefined,
+      ),
+    );
+  }
   try {
     if (chosen && state.splitChoice) {
-      const { basket, version } = await shopping(ctx);
+      const view = await shopping(ctx);
+      const { version } = view;
+      if (state.splitChoice.order) {
+        order = view.orders.find((o) => o.id === state.splitChoice!.order);
+        if (!order || orderRevision(order) !== state.splitChoice.revision)
+          return clarify("The order changed. Please repeat the split.");
+      }
+      const basket = order?.basket ?? view.basket;
       if (version !== state.splitChoice.version)
         return clarify(
           "The cart changed. Please repeat the split with the product you want.",
@@ -66,19 +130,10 @@ export async function checkoutNode(state: State): Promise<Partial<State>> {
         .filter((l) => l.productId === chosen.productId)
         .map((l) => l.id);
       const ids = state.splitChoice.memberIds;
-      const updated = await shopping(ctx, {
-        kind: "cart_split",
-        version,
+      return await applySplit(
+        view,
+        ids ? onlyLines.map((line) => ({ line, memberIds: ids })) : [],
         onlyLines,
-        exceptions: ids
-          ? onlyLines.map((line) => ({ line, memberIds: ids }))
-          : [],
-      });
-      return summary(
-        cartShares(
-          updated.basket,
-          onlyLines.length === 1 ? onlyLines[0] : undefined,
-        ),
       );
     }
     if (!cmd) return { lastResponse: "" };
@@ -105,6 +160,47 @@ export async function checkoutNode(state: State): Promise<Partial<State>> {
       return summary(orderShares(order, result.posted));
     }
     const view = await shopping(ctx);
+    if (
+      ["item_split", "cart_split", "sharing", "split_view"].includes(cmd.kind)
+    ) {
+      const target = splitTarget(state.message);
+      if (
+        target.order !== undefined ||
+        (!view.basket.lines.length && !/\bcart\b/i.test(state.message))
+      ) {
+        order =
+          typeof target.order === "number"
+            ? view.orders.find((o) => o.id === target.order)
+            : view.orders[0];
+        if (!order && target.order !== undefined)
+          return clarify("I couldn't find that order in this group.");
+        if (
+          order &&
+          (order.status === "cancelled" ||
+            order.mode === "stripe_test" ||
+            !order.basket.members.some((m) => m.id === ctx.userId))
+        )
+          return clarify(
+            "That order isn't available. Specify another order number.",
+          );
+      }
+      if (
+        !order &&
+        target.correction &&
+        cmd.kind === "item_split" &&
+        view.basket.lines.length &&
+        view.orders[0] &&
+        !cartMatches(view.basket.lines, cmd.term).length &&
+        cartMatches(view.orders[0].basket.lines, cmd.term).length
+      )
+        return clarify(
+          "Did you mean order #" +
+            view.orders[0].id +
+            "? Include that order number to change its split.",
+        );
+      if (order && cmd.kind === "split_view") return orderSummary(order);
+    }
+    const source = order?.basket ?? view.basket;
     if (cmd.kind === "split_view")
       return view.basket.lines.length
         ? summary(cartShares(view.basket, undefined, true))
@@ -120,7 +216,7 @@ export async function checkoutNode(state: State): Promise<Partial<State>> {
     }
     if (cmd.kind === "cart_split") {
       if ("error" in cmd) return answer(cmd.error);
-      const { lines, members } = view.basket;
+      const { lines, members } = source;
       const exceptions: { line: number; memberIds: number[] }[] = [];
       const targeted = new Set<number>();
       for (const { terms, names } of cmd.exceptions) {
@@ -151,16 +247,14 @@ export async function checkoutNode(state: State): Promise<Partial<State>> {
           }
         }
       }
-      const { basket } = await shopping(ctx, {
-        kind: "cart_split",
-        version: view.version,
+      return await applySplit(
+        view,
         exceptions,
-        ...("onlyListed" in cmd ? { onlyLines: [...targeted] } : {}),
-      });
-      return summary(cartShares(basket));
+        "onlyListed" in cmd ? [...targeted] : undefined,
+      );
     }
     if (cmd.kind === "item_split") {
-      const { members, lines } = view.basket;
+      const { members, lines } = source;
       const everyone = /^(?:everyone|all|the group)$/.test(cmd.names);
       const memberIds = everyone
         ? undefined
@@ -199,6 +293,8 @@ export async function checkoutNode(state: State): Promise<Partial<State>> {
         );
       if (state.quotedTerm === "")
         return clarify("Which product in that message should I split?");
+      if (order && recent && !state.quotedTerm)
+        return clarify("Which order item should I split?");
       if (!recent || state.quotedTerm) {
         const term = state.quotedTerm ?? cmd.term;
         const matches = cartMatches(lines, term);
@@ -220,25 +316,18 @@ export async function checkoutNode(state: State): Promise<Partial<State>> {
                 options.map((o, i) => i + 1 + ". " + o.name).join("\n"),
             ),
             splitChoice: {
+              order: order?.id,
+              revision: order ? orderRevision(order) : undefined,
               options,
               version: view.version,
               memberIds,
               expires: Date.now() + 300000,
             },
           };
-        const updated = await shopping(ctx, {
-          kind: "cart_split",
-          version: view.version,
-          onlyLines: matches.map((l) => l.id),
-          exceptions: memberIds
-            ? matches.map((l) => ({ line: l.id, memberIds }))
-            : [],
-        });
-        return summary(
-          cartShares(
-            updated.basket,
-            matches.length === 1 ? matches[0].id : undefined,
-          ),
+        return await applySplit(
+          view,
+          memberIds ? matches.map((l) => ({ line: l.id, memberIds })) : [],
+          matches.map((l) => l.id),
         );
       }
       const result = await shopping(ctx, {
@@ -250,6 +339,18 @@ export async function checkoutNode(state: State): Promise<Partial<State>> {
       return summary(cartShares(result.basket, result.sharedLineId));
     }
     if (cmd.kind === "sharing") {
+      if (order) {
+        const matches = cartMatches(source.lines, cmd.term);
+        if (new Set(matches.map((l) => l.productId)).size !== 1)
+          return clarify(clarifyProduct(cmd.term, matches));
+        return await applySplit(
+          view,
+          cmd.shared
+            ? []
+            : matches.map((l) => ({ line: l.id, memberIds: [ctx.userId] })),
+          matches.map((l) => l.id),
+        );
+      }
       const lines = view.basket.lines.filter(
         (l) =>
           l.owner === ctx.userId && l.name.toLowerCase().includes(cmd.term),
@@ -317,7 +418,8 @@ export async function checkoutNode(state: State): Promise<Partial<State>> {
         " order in your private checkout card. No payment has been made.",
     );
   } catch (e) {
-    if (e instanceof ShoppingError) return answer(e.message);
+    if (e instanceof ShoppingError)
+      return order ? clarify(e.message) : answer(e.message);
     throw e;
   }
 }

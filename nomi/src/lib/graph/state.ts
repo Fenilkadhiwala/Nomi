@@ -54,6 +54,8 @@ export type QueuedItem = {
 export const GraphState = Annotation.Root({
   clarification: Annotation<boolean>(),
   splitChoice: Annotation<{
+    order?:number;
+    revision?:string;
     version: string;
     expires: number;
     memberIds?: number[];
