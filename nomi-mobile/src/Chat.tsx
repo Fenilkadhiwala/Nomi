@@ -33,7 +33,7 @@ import * as Clipboard from "expo-clipboard";
 import { marked, type Token } from "marked";
 import PusherModule from "pusher-js/react-native";
 import { api, stream } from "./api";
-import { timeline, choicesFor } from "./logic";
+import { timeline, choicesFor, recipeActionId } from "./logic";
 import { useRefresh } from "./hooks";
 import { BuddyFace, Groceries } from "./Art";
 import { Choices, BasketPreview, Amount, type Controls } from "./Shopping";
@@ -540,13 +540,16 @@ export function Chat({
       : (members.find((p) => p.user_id === Number(m.sender_id))?.name ??
         "Member");
   const mention = draft.match(/(?:^|\s)@([\p{L}\d_-]*)$/u);
-  async function send(text: string) {
+  async function send(text: string, recipe?: ChatMessage) {
     if (!text.trim() || abort.current || loading || shop.busy) return;
     const controller = new AbortController();
     abort.current = controller;
     stop();
-    write("");
-    setReply(undefined);
+    const target = recipe ?? reply;
+    if (!recipe) {
+      write("");
+      setReply(undefined);
+    }
     sendState(true);
     fail("");
     Keyboard.dismiss();
@@ -561,12 +564,12 @@ export function Chat({
           merge(e);
         },
         controller.signal,
-        reply ? String(reply.id) : undefined,
+        target ? String(target.id) : undefined,
       );
     } catch (e) {
       if (active.current) {
         fail(errorText(e));
-        if (!saved) {
+        if (!saved && !recipe) {
           write((d) => d || text);
           setReply(reply);
         }
@@ -581,6 +584,7 @@ export function Chat({
     }
   }
   const hasHistory = rows.some((r) => r.role !== "system");
+  const recipeId = recipeActionId(rows, shop.user);
   return (
     <View style={s.fill}>
       <View style={s.fill}>
@@ -623,6 +627,15 @@ export function Chat({
                   </View>
                 )}
                 <Bubble shop={shop} go={go} members={members} item={item} />
+                {recipeId === item.id && (
+                  <Btn
+                    small
+                    disabled={sending || shop.busy}
+                    onPress={() => void send("Add the ingredients", item)}
+                  >
+                    Add ingredients to cart
+                  </Btn>
+                )}
                 {item.role !== "system" && !item.metadata?.is_streaming && (
                   <Pressable
                     hitSlop={6}

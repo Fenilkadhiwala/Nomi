@@ -12,12 +12,15 @@ import {
 } from "../src/services/expense.service";
 import {
   shopping,
+  addRecipeProducts,
   actionSchema,
   fingerprint,
 } from "../src/services/order.service";
 import { productLinks } from "../src/services/product-links";
 import { pool } from "../src/lib/db/pool";
 import { builder } from "../src/lib/graph/builder";
+import { getConversationHistory } from "../src/lib/memory/conversation/conversationMemory";
+import { pushChat } from "../src/services/chat-push";
 import { llm } from "../src/lib/langchain/chat";
 import { MemoryAgent } from "../src/agents/memory/MemoryAgent";
 const b: Basket = {
@@ -158,7 +161,8 @@ test(
       await db.query("CREATE SCHEMA " + schema);
       await db.query("SET search_path TO " + schema);
       await db.query(`CREATE TABLE users(id serial primary key,name text);
- CREATE TABLE household_groups(id serial primary key);
+ CREATE TABLE household_groups(id serial primary key,name text default 'Home');
+ CREATE TABLE user_sessions(id serial primary key,user_id int,revoked_at timestamptz,expires_at timestamptz);
  CREATE TABLE messages(id serial primary key,thread_id text,sender_id text,content text,role text,metadata jsonb,created_at timestamptz default now());
  CREATE TABLE household_group_members(group_id int,user_id int);
  CREATE TABLE products(id serial primary key,brand text,name text,pack_size text,price_cents int,image_url text,keywords text[]);
@@ -173,6 +177,19 @@ test(
       await query(migration);
       await query(migration);
       t.mock.method(pool, "connect", async () => ({ query, release() {} }));
+      t.mock.method(pool, "query", query);
+      await query(await readFile("scripts/migrations/chat-push.sql", "utf8"));
+      await db.query(`INSERT INTO user_sessions VALUES
+        (1,1,NULL,now()+interval '1 day'),(2,2,NULL,now()+interval '1 day'),
+        (3,2,now(),now()+interval '1 day'),(4,2,NULL,now()-interval '1 day'),
+        (5,87,NULL,now()+interval '1 day');
+        INSERT INTO chat_push_devices SELECT id,'device-'||id FROM user_sessions;`);
+      const pushes: {to: string; data: unknown; body: string}[] = [];
+      t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+        const batch = JSON.parse(String(init.body));
+        pushes.push(...batch);
+        return Response.json({data: batch.map(() => ({status:"ok"}))});
+      });
       const a = { groupId: 1, userId: 1 },
         other = { ...a, userId: 2 };
       await assert.rejects(shopping({ ...a, userId: 3 }), /denied/);
@@ -301,10 +318,19 @@ test(
         (await db.query("SELECT * FROM nomi_expense_shares")).rowCount,
         0,
       );
+      assert.equal(pushes.length, 0);
       const posted = (await chat(1, "confirm split for order #1")).shareCard;
       assert.ok(posted?.kind === "posted" && posted.postedNow);
       const repeated = (await chat(1, "confirm split for order #1")).shareCard;
       assert.ok(repeated?.kind === "posted" && !repeated.postedNow);
+      assert.deepEqual(pushes.map((p) => p.to), ["device-2"]);
+      assert.deepEqual(pushes[0].data, { type: "expense", orderId: 1, groupId: 1, userId: 2 });
+      assert.match(pushes[0].body, /Expense added for order #1/);
+      await pushChat(1, {sender_id:"1", role:"user",content:"confirm split for order #1"});
+      await pushChat(1, {sender_id:"assistant", role:"assistant",content:"Posted",metadata:{shareCard:posted}});
+      assert.equal(pushes.length,1);
+      await pushChat(1, {sender_id:"1",role:"user",content:"Milk?"});
+      assert.deepEqual(pushes[1].data,{type:"chat",groupId:1,userId:2});
       assert.equal(outstanding((await shopping(a)).orders[0])[0].cents, 227);
       assert.equal(
         (await shopping(other, { kind: "split", order: 1 })).posted,
@@ -1023,7 +1049,10 @@ test(
       assert.equal(proposalEdit.shareCard?.kind, "proposal");
       assert.equal(proposalEdit.shareCard?.total, 4252);
       assert.equal((await shopping(a)).orders[0].expensePosted, false);
-      await chat(1, "confirm split for order #" + number);
+      const alertCount = pushes.length;
+      const confirmed = await shopping(a,{kind:"confirm_split",order:number});
+      assert.equal(confirmed.posted,true);
+      assert.equal(pushes.length,alertCount+1);
       assert.match((await chat(2, correction)).lastResponse!, /payer/);
       const amended = await send(correction);
       assert.equal(amended.shareCard?.kind, "posted");
@@ -1048,6 +1077,89 @@ test(
         /settled/,
       );
       assert.deepEqual(await readShares(), settled);
+      assert.equal(pushes.length,alertCount+1);
+
+      await t.test("ingredient batches roll back as a unit and only the original user can consume the offer",async()=>{
+        const insert = await db.query(
+          "INSERT INTO messages(thread_id,role,content,metadata) VALUES ('group_1','assistant','Recipe',$1) RETURNING id",
+          [{recipeOffer:{userId:1,groceries:["milk","bread"],expiresAt:Date.now()+60000}}],
+        );
+        const id = insert.rows[0].id;
+        const milk = {id:1,price_cents:200};
+        const before = (await shopping(a)).version;
+        await assert.rejects(addRecipeProducts(other,[milk],id),/expired/);
+        await assert.rejects(addRecipeProducts(a,[milk,{id:2,price_cents:1}],id),/price changed/);
+        assert.equal((await shopping(a)).version,before);
+        await addRecipeProducts(a,[milk],id);
+        const changed = (await shopping(a)).version;
+        assert.notEqual(changed,before);
+        await assert.rejects(addRecipeProducts(a,[milk],id),/already used/);
+        assert.equal((await shopping(a)).version,changed);
+      });
+
+      await t.test("pizza night through history, typed yes, a simultaneous quoted tap, choices and unavailable ingredients",async()=>{
+        // This isolated schema only needs deterministic ordering for equally exact matches.
+        await db.query(`
+          ALTER TABLE products ADD COLUMN category text, ADD COLUMN search_text text;
+          CREATE FUNCTION similarity(text,text) RETURNS real LANGUAGE sql AS 'SELECT 1::real';
+          INSERT INTO products(id,name,price_cents) VALUES
+          (501,'Tandoori Naan Garlic',399),(502,'Tandoori Naan Regular',499),
+          (503,'Pizza Sauce',400),(504,'Shredded Mozzarella',450),(505,'Bell Pepper Green',99);
+          UPDATE products SET name='Apples' WHERE lower(name) LIKE '%red onions%';
+        `);
+        const turn = (message:string, history:ConversationContext["conversationHistory"], user=1, quote?:string) =>
+          conversationContextStorage.run({
+            currentUser:{id:user}, group:{id:1,members:people}, currentMessageId:9876,
+            currentQuote: quote ? {id:quote,author:"Nomi",content:"recipe"}:undefined,
+            conversationHistory:history,
+          } as unknown as ConversationContext,()=>graph.invoke({
+            groupId:1,senderId:String(user),message,lastResponse:"",
+          }));
+        const plan = await turn("Plan pizza night",[]);
+        const saved = await db.query(
+          "INSERT INTO messages(thread_id,role,content,metadata) VALUES ('group_1','assistant',$1,$2) RETURNING id",
+          [plan.lastResponse,{recipeOffer:plan.recipeOffer}],
+        );
+        const id = saved.rows[0].id;
+        const history = await getConversationHistory({threadId:"group_1",groupId:1,userId:1,beforeMessageId:id+1,limit:1});
+        assert.deepEqual(history[0].recipeOffer,plan.recipeOffer);
+        const before = (await shopping(a)).version;
+        assert.equal((await turn("Perfect!",history)).lastResponse,"");
+        assert.equal((await turn("No thanks",history)).lastResponse,"");
+        assert.match((await turn("yes but skip cheese",history)).lastResponse,/unchanged/);
+        assert.match((await turn("yes",history,2)).lastResponse,/Which dish/);
+        assert.match((await turn("Add the ingredients",history,1,String(id-1))).lastResponse,/Which dish/);
+        assert.match((await turn("yes",[{...history[0],recipeOffer:{...plan.recipeOffer!,expiresAt:0}}])).lastResponse,/Which dish/);
+        assert.equal((await shopping(a)).version,before);
+
+        // Distinct connections exercise the same advisory lock used by production.
+        const connections = t.mock.method(pool,"connect",async()=>{
+          const client = new pg.Client({connectionString:process.env.NOMI_TEST_DATABASE_URL});
+          await client.connect();
+          return {
+            query:(sql:string,values?:unknown[])=>client.query(sql.replaceAll("public.",schema+"."),values),
+            release:()=>void client.end(),
+          };
+        });
+        const reply = await Promise.all([
+          turn("Yes please",history),
+          turn("Add the ingredients",history,1,String(id)),
+        ]);
+        connections.mock.restore();
+        assert.equal(reply.filter(r=>/already used/.test(r.lastResponse)).length,1);
+        const completed = reply.find(r=>r.pendingOptions.length)!;
+        assert.match(completed.lastResponse,/Pizza Sauce/);
+        assert.match(completed.lastResponse,/red onions/);
+        assert.equal(completed.pendingOptions[0].sourceMessageId,9876);
+        assert.equal(completed.pendingOptions[0].products.length,2);
+        assert.equal(completed.pendingOptions[0].requestedByUserId,1);
+        const purchases = async()=> (await shopping(a)).basket.lines.filter(l=>l.productId>500).map(l=>[l.productId,l.quantity]);
+        assert.deepEqual(await purchases(),[[503,1],[504,1],[505,1]]);
+        const direct = await turn("Nomi plan pizza night and add everything",[]);
+        assert.equal(direct.recipeOffer,null);
+        assert.equal(direct.pendingOptions.length,1);
+        assert.deepEqual(await purchases(),[[503,2],[504,2],[505,2]]);
+      });
     } finally {
       await db.query("ROLLBACK");
       await db.query("DROP SCHEMA IF EXISTS " + schema + " CASCADE");

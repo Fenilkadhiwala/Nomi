@@ -449,6 +449,7 @@ export async function classifyGroceryIntent(
   // THIRD: LLM CLASSIFICATION WITH RETRY
   // ======================================
 
+  const signal = AbortSignal.timeout(8000);
   for (let attempt = 0; attempt < MAX_CLASSIFICATION_ATTEMPTS; attempt++) {
     try {
       const retryInstructions =
@@ -483,7 +484,7 @@ Do not include Markdown or explanations.
         ),
 
         new HumanMessage(JSON.stringify(classificationContext)),
-      ]);
+      ], { signal });
 
       const rawText = extractAIText(response.content);
 
@@ -544,6 +545,7 @@ Do not include Markdown or explanations.
 
         error instanceof Error ? error.name : "Unknown error",
       );
+      if (signal.aborted) break;
     }
   }
 

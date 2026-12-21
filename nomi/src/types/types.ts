@@ -1,4 +1,5 @@
 export interface ChatMessageMetadata extends Partial<GroupSystemMessageMetadata> {
+  recipeOffer?: { userId: number; groceries: string[]; expiresAt: number };
   quote?: {id:string;author:string;content:string};
   mentions?: number[];
   shareCard?: import("../services/share-card").ShareCard;
@@ -124,7 +125,7 @@ export interface CreateGroupPayload {
   household_id: number;
   name: string;
   member_ids?: number[];
-  include_main_household: any;
+  include_main_household: boolean;
 }
 
 export interface AvailableGroupMember {

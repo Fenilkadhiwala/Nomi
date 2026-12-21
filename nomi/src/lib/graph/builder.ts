@@ -3,6 +3,7 @@ import { replyNode } from "./nodes/ReplyNode";
 import { checkoutNode, splitSelection } from "./nodes/CheckoutNode";
 import { gratitudeNode, gratitudeTarget } from "./nodes/GratitudeNode";
 import { shoppingCommandNode } from "./nodes/ShoppingCommandNode";
+import { recipeNode, recipeTurn } from "./nodes/RecipeNode";
 import {
   groceryList,
   browseTerm,
@@ -14,7 +15,7 @@ import {
 import { StateGraph, START, END } from "@langchain/langgraph";
 
 import { catalogTermNode } from "./nodes/CatalogTermNode";
-import { standaloneTerm } from "./productChoices";
+import { isAcknowledgement, standaloneTerm } from "./productChoices";
 import { productLinks } from "@/src/services/product-links";
 import { productLinksNode } from "./nodes/ProductLinksNode";
 import {
@@ -35,12 +36,17 @@ export const builder = new StateGraph(GraphState)
   .addConditionalEdges("resolve_split", (s) =>
     s.shareCard && !s.clarification ? "reply" : END,
   )
+  .addNode("acknowledge", () => ({ lastResponse: "", target: "household" as const }))
+  .addEdge("acknowledge", END)
   .addNode("new_turn", () => ({ splitChoice: null }))
   .addConditionalEdges(START, (s) =>
+    isAcknowledgement(s.message) ? "acknowledge" :
     !s.repeat && splitSelection(s) ? "resolve_split" : "new_turn",
   )
 
   .addNode("cart_edit", cartEditNode)
+  .addNode("recipe", recipeNode)
+  .addEdge("recipe", END)
   .addEdge("cart_edit", END)
   .addNode("reply", replyNode)
   .addEdge("reply", END)
@@ -69,6 +75,7 @@ export const builder = new StateGraph(GraphState)
     if (gratitudeTarget(message)) return "gratitude";
     if (addressesHousemate(message)) return "classify_target";
     if (productLinks(message).length) return "links";
+    if (recipeTurn(message)) return "recipe";
     if (checkoutCommand(message)) return "checkout";
     if (
       !clearCartRequest(message) &&

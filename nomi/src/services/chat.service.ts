@@ -235,6 +235,7 @@ export async function getChatResponse(
             return graph.invoke(
               {
                 message: text,
+                recipeOffer: null,
                 clarification: false,
                 quotedTerm: "quotedTerm" in reference ? reference.quotedTerm ?? null : null,
                 repeat: reference.repeat ?? null,
@@ -319,6 +320,7 @@ export async function getChatResponse(
           stream_id: assistantStream.streamId,
 
           reply_to_message_id: userMessage.id,
+          recipeOffer: result.recipeOffer ?? undefined,
           shareCard:result.shareCard ?? undefined,
           cartSnapshot:result.cartSnapshot ?? undefined,
           suggestions: result.pendingOptions

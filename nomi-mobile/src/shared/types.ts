@@ -34,6 +34,7 @@ export type PendingProductGroup = {
 };
 
 export interface ChatMessageMetadata extends Partial<GroupSystemMessageMetadata> {
+  recipeOffer?: { userId: number; groceries: string[]; expiresAt: number };
   quote?: {id:string;author:string;content:string};
   mentions?: number[];
   shareCard?: import("./share-card").ShareCard;

@@ -5,6 +5,7 @@ import {
   timeline,
   decodeStream,
   choicesFor,
+  recipeActionId,
   canChoose,
   inviteToken,
   cents,
@@ -40,6 +41,32 @@ const chunk = {
   sequence: 1,
   content: "Hello",
 };
+
+test("a recipe button survives another member chatting but hides after a reply, expiry or account change", () => {
+  const plan = {
+    ...reply,
+    id: "123",
+    metadata: {
+      recipeOffer: { userId: 1, expiresAt: 1234, groceries: ["pizza sauce"] },
+    },
+  };
+  const other = { role: "user", sender_id: "2", content: "hey" };
+  assert.equal(recipeActionId([plan, other], 1, 1233), plan.id);
+  assert.equal(
+    recipeActionId([plan, { ...other, sender_id: "1" }], 1, 1233),
+    undefined,
+  );
+  assert.equal(recipeActionId([plan], 1, 1234), undefined);
+  assert.equal(recipeActionId([plan], 2, 1233), undefined);
+  assert.equal(
+    recipeActionId(
+      [{ ...plan, metadata: { ...plan.metadata, is_streaming: true } }],
+      1,
+      1233,
+    ),
+    undefined,
+  );
+});
 
 test("Realtime and HTTP chunks merge once and in sequence, even after fetching history", () => {
   const feed = timeline(thread);

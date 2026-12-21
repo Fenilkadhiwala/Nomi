@@ -244,7 +244,7 @@ function HomeScreen(p: HomeProps) {
     open(undefined);
     p.dismissInvite();
   };
-  const select = (value?: number) => {
+  const select = (value?: number, destination: Tab = "Chat") => {
     choose(value);
     if (value != null) {
       if (Platform.OS === "web") {
@@ -258,7 +258,7 @@ function HomeScreen(p: HomeProps) {
           () => {},
         );
     }
-    go("Chat");
+    go(destination);
     close();
     if (panel !== "create") void refresh();
   };

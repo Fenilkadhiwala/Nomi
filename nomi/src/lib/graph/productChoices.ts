@@ -63,8 +63,15 @@ export function choiceCaption(
   return keep.join("\n").trim();
 }
 
+// Match the whole turn so "perfect, add milk" can still be acted on.
+export function isAcknowledgement(message: string) {
+  const words = message.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  return /^(?:nomi )?(?:perfect+|great+|cool+|awesome|nice|excellent|amazing|wonderful|fantastic|brilliant|lovely|got it|all good|sounds good|ok(?:ay)?|alright|noted|lol|wow|well done|good job|no worries)(?: nomi)?$/.test(words);
+}
+
 // Only look up a short, standalone term. Other messages use normal chat routing.
 export function standaloneTerm(message: string) {
+  if (isAcknowledgement(message)) return null;
   const term = message
     .trim()
     .replace(/[.!?]+$/, "")

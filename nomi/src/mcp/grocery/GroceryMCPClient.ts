@@ -1,12 +1,11 @@
-import { Client } from "@modelcontextprotocol/client";
-
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { createGroceryMCPServer } from "./GroceryMCPServer";
 
 import type { AgentContext } from "@/src/types/agentContext";
 
 export class GroceryMCPClient {
   private client: Client;
-  private transport: StdioClientTransport;
+  private readonly server = createGroceryMCPServer();
 
   private readonly context: AgentContext;
 
@@ -19,11 +18,6 @@ export class GroceryMCPClient {
       name: "nomi-grocery-client",
       version: "1.0.0",
     });
-
-    this.transport = new StdioClientTransport({
-      command: "tsx",
-      args: ["src/mcp/grocery/index.ts"],
-    });
   }
 
   // ==========================================
@@ -31,7 +25,11 @@ export class GroceryMCPClient {
   // ==========================================
 
   async connect() {
-    await this.client.connect(this.transport);
+    // Run the same tools inside the deployed function. Only the standalone
+    // development entry point uses stdin/stdout.
+    const [client, server] = InMemoryTransport.createLinkedPair();
+    await this.server.connect(server);
+    await this.client.connect(client);
   }
 
   // ==========================================
@@ -70,19 +68,16 @@ export class GroceryMCPClient {
       throw new Error(`Invalid ${name} response`);
     }
 
-    let parsedResult: any;
-
-    try {
-      parsedResult = JSON.parse(textContent.text);
-    } catch {
-      throw new Error(`Invalid JSON returned by ${name}`);
-    }
-
     if (result.isError) {
-      throw new Error(parsedResult?.error ?? `${name} failed`);
+      let reason: string | undefined;
+      try {
+        reason = JSON.parse(textContent.text)?.error;
+      } catch {
+        // MCP schema validation errors are plain text.
+      }
+      throw new Error(reason ?? `${name} failed`);
     }
-
-    return parsedResult;
+    return JSON.parse(textContent.text);
   }
 
   // ==========================================
@@ -155,6 +150,6 @@ export class GroceryMCPClient {
   // ==========================================
 
   async disconnect() {
-    await this.client.close();
+    await Promise.all([this.client.close(), this.server.close()]);
   }
 }

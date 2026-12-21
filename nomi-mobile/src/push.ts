@@ -3,11 +3,18 @@ import { Alert, AppState, Linking, Platform } from "react-native";
 import Constants from "expo-constants";
 import * as Notifications from "expo-notifications";
 import { api } from "./api";
+import { foregroundBehavior, pushDestination } from "./push-policy";
+
+if (Platform.OS !== "web") {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => foregroundBehavior,
+  });
+}
 
 export function useChatPush(
   userId: number,
   ready: boolean,
-  select: (id: number) => void,
+  select: (id: number, tab: "Chat" | "Expenses") => void,
 ) {
   const navigate = useRef(select);
   useEffect(() => {
@@ -73,13 +80,8 @@ export function useChatPush(
     const tapped = (response: Notifications.NotificationResponse) => {
       const data = response.notification.request.content.data;
       Notifications.clearLastNotificationResponse();
-      if (
-        data &&
-        Number(data.userId) === Number(userId) &&
-        typeof data.groupId === "number" &&
-        Number.isSafeInteger(data.groupId)
-      )
-        navigate.current(data.groupId);
+      const destination = pushDestination(data, userId);
+      if (destination) navigate.current(destination.groupId, destination.tab);
     };
     const listener =
       Notifications.addNotificationResponseReceivedListener(tapped);

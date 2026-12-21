@@ -1,12 +1,6 @@
 import { streamOutcome, turnOutcome } from "@/src/lib/langchain/nomiReply";
-import {
-  cookingQuestion,
-  recipeQuestion,
-  wantsRecipeIngredients,
-} from "@/src/services/shopping-intent";
+import { cookingQuestion } from "@/src/services/shopping-intent";
 import { llm } from "@/src/lib/langchain/chat";
-import { z } from "zod";
-import { shoppingCommandNode } from "@/src/lib/graph/nodes/ShoppingCommandNode";
 
 import { createGroceryAgentTool } from "@/src/tools/supervisor/GroceryAgentTool";
 
@@ -58,68 +52,6 @@ export class SupervisorAgent {
     conversationContext: ConversationContext,
     onChunk?: OnResponseChunk,
   ): Promise<SupervisorResult> {
-    if (
-      recipeQuestion(userMessage) &&
-      wantsRecipeIngredients(userMessage) &&
-      !conversationContext.memoryResult?.operations.length
-    ) {
-      const schema = z.object({
-        title: z.string().min(1).max(100),
-        servings: z.string().min(1).max(40),
-        ingredients: z
-          .array(
-            z.object({
-              grocery: z.string().min(1).max(80),
-              amount: z.string().min(1).max(60),
-            }),
-          )
-          .min(1)
-          .max(8),
-        steps: z.array(z.string().min(1).max(300)).min(1).max(12),
-      });
-      try {
-        const plan = await llm.withStructuredOutput(schema).invoke(
-          [
-            {
-              role: "system",
-              content:
-                "Create a practical home recipe in the user's language. Grocery must be a concise searchable store item without measurements, while amount contains the recipe measurement. Include ordinary essentials such as oil or salt only when genuinely needed. Never include utensils as groceries.",
-            },
-            { role: "user", content: userMessage },
-          ],
-          { signal: AbortSignal.timeout(10000) },
-        );
-        const recipe = [
-          `**${plan.title}** · ${plan.servings}`,
-          "**Ingredients**\n" +
-            plan.ingredients.map((i) => `- ${i.amount} ${i.grocery}`).join("\n"),
-          "**Method**\n" +
-            plan.steps.map((step, index) => `${index + 1}. ${step}`).join("\n"),
-        ].join("\n\n");
-        const addRequest =
-          "Add " + plan.ingredients.map((i) => i.grocery).join(", ");
-        // Recipe ingredients are already structured and trusted here. Send
-        // them through the deterministic cart command rather than asking a
-        // second model to rediscover the intent or sharing rule.
-        const result = await shoppingCommandNode({
-          message: addRequest,
-          senderId: String(context.userId),
-          groupId: context.groupId,
-          pendingOptions: [],
-        } as never);
-        const response = [recipe, formatAIResponse(result.lastResponse ?? "")]
-          .filter(Boolean)
-          .join("\n\n");
-        await onChunk?.(response);
-        return { response, pendingOptions: result.pendingOptions ?? [] };
-      } catch (error) {
-        console.warn(
-          "Recipe planning unavailable",
-          error instanceof Error ? error.name : "unknown",
-        );
-      }
-    }
-    // ========================================
     // Cooking questions need neither catalog operations nor a second writer.
     if (
       cookingQuestion(userMessage) &&

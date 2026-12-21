@@ -11,6 +11,10 @@ import { formatCatalogResponse } from "../src/agents/grocery/utils/formatCatalog
 import { builder } from "../src/lib/graph/builder";
 import { gratitudeTarget } from "../src/lib/graph/nodes/GratitudeNode";
 import { MemoryAgent } from "../src/agents/memory/MemoryAgent";
+import { GroceryMCPClient } from "../src/mcp/grocery/GroceryMCPClient";
+import { recipeTurn } from "../src/lib/graph/nodes/RecipeNode";
+import { parseAdd, wantsRecipeIngredients } from "../src/services/shopping-intent";
+import { standaloneTerm } from "../src/lib/graph/productChoices";
 
 const ctx = {
   currentMessageId: 32,
@@ -27,6 +31,95 @@ const card = {
   quantity: 1,
   products: [{ id: 5, name: "Honey Wheat", price_cents: 400 }],
 };
+
+test("two live grocery clients isolate households and use the server's database in process", async (t) => {
+  const groups = [{groupId:4,userId:7}, {groupId:5,userId:8}];
+  const clients = groups.map((group) => new GroceryMCPClient(group));
+  t.mock.method(pool, "query", async (sql:string, args:unknown[]) => {
+    if (sql.includes("household_group_members"))
+      return {rowCount: Number(groups.some(g => g.groupId === args[0] && g.userId === args[1]))};
+    if (sql.includes("FROM public.carts")) return {rows:[]};
+    assert.match(sql, /FROM products/);
+    return {rows:[{name:args[0],score:1}]};
+  });
+  try {
+    await Promise.all(clients.map(c => c.connect()));
+    const carts = await Promise.all(clients.map(c => c.displayCart()));
+    assert.deepEqual(carts.map(c => c.groupId),[4,5]);
+    assert.deepEqual(await clients[1].searchProducts("Pizza Sauce"), [{name:"pizza sauce",score:1}]);
+  } finally {
+    await Promise.all(clients.map(c => c.disconnect()));
+  }
+});
+
+test("acknowledgements never search, select an old option or change a split", async (t) => {
+  const graph = builder.compile();
+  const lookup = t.mock.method(pool, "query", () => assert.fail("unexpected product lookup"));
+  const model = t.mock.method(llm, "invoke", () => assert.fail("unexpected model call"));
+  for (const message of ["Perfect", "PERFECT!! 👏", "Nomi, perfect.", "Sounds good!", "Awesome", "Great"]) {
+    assert.equal(standaloneTerm(message), null);
+    const result = await graph.invoke({
+      message, groupId:4, senderId:"7", lastResponse:"stale",
+      pendingOptions:[card], splitChoice:{version:"old",expires:Date.now()+10000,options:[{name:"Perfect",productId:5}]},
+    });
+    assert.equal(result.lastResponse,"");
+    assert.equal(result.target,"household");
+  }
+  assert.equal(lookup.mock.callCount()+model.mock.callCount(),0);
+  assert.equal(standaloneTerm("bread"),"bread");
+  assert.deepEqual(parseAdd("Perfect, please add milk",[],7),parseAdd("add milk",[],7));
+});
+
+test("pizza prompts produce an actionable, private offer without a model or cart call", async (t) => {
+  const graph = builder.compile();
+  const writer = t.mock.method(llm, "withStructuredOutput", () => assert.fail("unexpected planning call"));
+  const query = t.mock.method(pool, "query", () => assert.fail("unexpected lookup"));
+  for (const message of ["Plan pizza night", "Nomi plan pizza tonight", "Naomi plan pizza night", "@Nomi, plan a pizza night for 4 people!"]) {
+    const result = await conversationContextStorage.run({...ctx,conversationHistory:[]}, () =>
+      graph.invoke({message,groupId:4,senderId:"7",lastResponse:"",pendingOptions:[card]}));
+    assert.match(result.lastResponse, /pizza night/i);
+    assert.match(result.lastResponse, /add the ingredients to your cart/i);
+    if(message.includes("4 people")) assert.match(result.lastResponse, /Serves 4/);
+    assert.equal(result.recipeOffer?.userId,7);
+    assert.ok(result.recipeOffer!.groceries.includes("pizza sauce"));
+    assert.ok(result.recipeOffer!.expiresAt>Date.now());
+    assert.deepEqual(result.pendingOptions,[]);
+  }
+  assert.equal(writer.mock.callCount()+query.mock.callCount(),0);
+});
+
+test("the recipe request and permission to buy ingredients are separate", () => {
+  for (const message of ["Add milk to the cart for this recipe","I want to make a payment","plan a night out","perfect","bread for me"])
+    assert.equal(recipeTurn(message),false,message);
+  for (const message of ["Nomi plan pizza tonight", "Plan pizza night but don't add anything", "Give me a recipe for pasta and add the ingredients if they are cheap"]) {
+    assert.equal(recipeTurn(message),true,message);
+    assert.equal(wantsRecipeIngredients(message),false,message);
+  }
+  for (const message of ["Add all the ingredients in the cart for making white sauce pasta","Plan pizza night and add everything","I want to make pizza, give me receipe and get all the ingridents"]) {
+    assert.equal(recipeTurn(message),true,message);
+    assert.equal(wantsRecipeIngredients(message),true,message);
+  }
+});
+
+test("a dietary request keeps its custom plan, and an invalid model answer cannot become an add",async(t)=>{
+  const graph = builder.compile();
+  const shopping = t.mock.method(pool,"query",()=>assert.fail("unexpected cart change"));
+  const recipe = {title:"Vegan pizza",servings:"2",ingredients:[{grocery:"zucchini",amount:"1"}],steps:["Slice and bake."]};
+  const responses = [recipe,recipe,{ingredients:[]}];
+  t.mock.method(llm,"withStructuredOutput",()=>({invoke:async()=>responses.shift()}));
+  const send = (message:string) => conversationContextStorage.run({...ctx,conversationHistory:[]},()=>graph.invoke({
+    message,groupId:4,senderId:"7",lastResponse:"",
+  }));
+  const plan = await send("Plan vegan pizza night");
+  assert.deepEqual(plan.recipeOffer?.groceries,["zucchini"]);
+  assert.doesNotMatch(plan.lastResponse,/mozzarella/);
+  const readOnly = await send("Plan vegan pizza night but don't add anything");
+  assert.equal(readOnly.recipeOffer,null);
+  assert.doesNotMatch(readOnly.lastResponse,/add the ingredients/);
+  const invalid = await send("Plan vegan pizza night and add everything");
+  assert.match(invalid.lastResponse,/cart hasn’t changed/);
+  assert.equal(shopping.mock.callCount(),0);
+});
 
 test("thanks after a split is isolated from prior requests, checkout, and memory", async (t) => {
   const graph = builder.compile();

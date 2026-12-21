@@ -51,6 +51,8 @@ export async function chatReference(
     author: row.author,
     content: row.content.slice(0, 220),
   };
+  // A recipe is a structured ingredient list, never a one-product repeat.
+  if (row.role === "assistant" && row.metadata?.recipeOffer) return { metadata };
   const cmd = checkoutCommand(text);
   const splitting =
     cmd?.kind === "item_split" &&

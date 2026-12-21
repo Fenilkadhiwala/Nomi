@@ -18,6 +18,7 @@ export function commandText(message: string) {
     .toLowerCase()
     .trim()
     .replace(/^@?nomi[,\s]+/, "")
+    .replace(/^(?:perfect|great|awesome)[, ]+(?=(?:please )?add )/, "")
     .replace(/^please\s+/, "")
     .replace(/[.!]+$/, "")
     .replace(/,? please$/, "")
@@ -97,12 +98,28 @@ export function commonRemoval(message: string) {
   return termKey(match[1]);
 }
 
+export function mealText(message: string) {
+  return commandText(message)
+    .replace(/^(?:hey|hi)[, ]+/, "")
+    .replace(/^@?na?omi[, ]+/, "")
+    .replace(/^(?:(?:can|could|would) you |please |help (?:me|us) )+/, "")
+    .replace(/\s+/g, " ").replace(/[?!.]+$/, "");
+}
+
+export function mealRequest(message: string) {
+  const text = mealText(message);
+  if (/\b(?:remember|forget|split|pay|payment|reservation|refund|remove|instead|clear|my usual|expense|change|list)\b/.test(text)) return false;
+  return /^(?:let['’]?s )?(?:plan (?:us |me )?(?:a |an |our )?(?:[\p{L}-]+ ){0,5}(?:pizza|dinner|lunch|breakfast|brunch|tacos?|pasta|burgers?|meals?)|(?:make |prepare |cook )?(?:a )?pizza (?:night|tonight))\b/u.test(text) ||
+    /^(?:i|we) (?:want|plan|need|would like) to (?:cook|make|prepare) (?!.*\b(?:order|common|shared|personal)\b)/.test(text) ||
+    /^(?:add|get|buy|find|put|pick up|shop for) (?:all )?(?:the )?(?:[\p{L}-]+ ){0,4}ingr[a-z]{4,12}\b.*(?:\bfor |\bto (?:make|cook) )/u.test(text);
+}
+
 export function cookingQuestion(message: string) {
   const text = commandText(message);
   return (
-    /\b(?:recipes?|recepies?|receipes?|meal plans?|dinner ideas?|how (?:do i|to|can i) (?:cook|prepare|make)|what can i (?:cook|make))\b/.test(
+    (mealRequest(message) || /\b(?:recipes?|recepies?|receipes?|meal plans?|dinner ideas?|how (?:do i|to|can i) (?:cook|prepare|make)|what can i (?:cook|make))\b/.test(
       text,
-    ) &&
+    )) &&
     !/\b(?:cart|add|order|buy|remove|remember|save|prices?|available|stock)\b/.test(
       text,
     )
@@ -111,18 +128,27 @@ export function cookingQuestion(message: string) {
 
 export function recipeQuestion(message: string) {
   const text = commandText(message);
-  return /\b(?:recipes?|recepies?|receipes?|how (?:do i|to|can i) (?:cook|prepare|make)|i (?:want|plan|need) to (?:cook|make)|making)\b/.test(
+  return mealRequest(message) || /\b(?:recipes?|recepies?|receipes?|how (?:do i|to|can i) (?:cook|prepare|make)|i (?:want|plan|need) to (?:cook|make)|making)\b/.test(
     text,
   );
+}
+
+export function requestsIngredientShopping(message: string) {
+  const text = mealText(message);
+  return /\b(?:add|buy|put|shop for|pick up|get(?! (?:me )?(?:a |the )?(?:recipe|receipe)))\b[^,.;]{0,60}\b(?:ingredients?|ingr[a-z]{4,12}|groceries|items|everything)\b|\b(?:ingredients?|ingr[a-z]{4,12}|groceries)\b.{0,30}\b(?:add|put) (?:them|these|it|all)\b|\badd (?:it )?all(?: to (?:my |the |our )?cart)?$/.test(text);
+}
+
+export function excludesRecipeShopping(message: string) {
+  return /\b(?:don['’]?t|do not|never|not|no need to|without)\s+(?:want (?:you )?to )?(?:add|buy|shop|get|put|order)\w*\b|\b(?:recipe only|just (?:a |the )?recipe|no (?:shopping|cart))\b/.test(commandText(message));
 }
 
 export function wantsRecipeIngredients(message: string) {
   const text = commandText(message);
   return (
     recipeQuestion(message) &&
-    /\b(?:add|get|buy|put|order|shop for|pick up)\b[\s\S]{0,80}\b(?:ingredients?|ingr[a-z]{4,12}|groceries|items|everything)\b|\b(?:ingredients?|ingr[a-z]{4,12}|groceries)\b[\s\S]{0,50}\b(?:cart|basket)\b/.test(
-      text,
-    )
+    !excludesRecipeShopping(message) &&
+    !/\b(?:don['’]?t|do not|never|not|without|except|if|unless|skip|avoid|should|maybe|already have|can i|how (?:to|do i) add)\b/.test(text) &&
+    requestsIngredientShopping(message)
   );
 }
 

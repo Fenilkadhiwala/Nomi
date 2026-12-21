@@ -20,6 +20,25 @@ export function inviteToken(input: string) {
     input.trim(),
   )?.[1];
 }
+// A housemate chatting while you read a recipe shouldn't hide its action.
+// Stop at your own next message. The server also validates the quoted offer.
+export function recipeActionId(
+  rows: ChatMessage[],
+  user: number,
+  now = Date.now(),
+) {
+  for (let i = rows.length - 1; i >= Math.max(0, rows.length - 30); i--) {
+    const m = rows[i];
+    if (m.role === "user" && Number(m.sender_id) === user) break;
+    const offer = m.metadata?.recipeOffer;
+    if (
+      m.role === "assistant" &&
+      offer?.userId === user &&
+      !m.metadata?.is_streaming
+    )
+      return offer.expiresAt > now ? m.id : undefined;
+  }
+}
 export function choicesFor(message: ChatMessage, group: number) {
   const meta = message.metadata;
   return message.role === "assistant"

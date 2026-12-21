@@ -25,6 +25,7 @@ import {
 import type { PendingProductGroup } from "../lib/graph/state";
 import { orderShares } from "./share-card";
 import { termKey } from "./shopping-intent";
+import { pushExpense } from "./chat-push";
 const id = z.int().positive().max(2147483647);
 const participants = z.array(id).min(1).max(500);
 const version = z.string().length(64);
@@ -191,6 +192,129 @@ async function setSplit(
     );
 }
 
+async function addCartItem(db: PoolClient, { groupId, userId }: AgentContext, b: Basket, a: Extract<Action, { kind: "add" }>) {
+  let term = a.search;
+  let shared = a.shared;
+  let members = a.memberIds;
+  if (a.choice) {
+    const { rows } = await db.query<{ suggestions: PendingProductGroup[] }>(
+      `SELECT metadata->'suggestions' AS suggestions FROM public.messages
+    WHERE thread_id=$1 AND role='assistant' AND metadata->>'reply_to_message_id'=$2
+    AND NOT EXISTS (SELECT 1 FROM public.nomi_orders WHERE group_id=$3 AND created_at>=messages.created_at)
+    ORDER BY id DESC LIMIT 1`,
+      ["group_" + groupId, String(a.choice.message), groupId],
+    );
+    const option = rows[0]?.suggestions?.find(
+      (c) =>
+        c.itemIndex === a.choice?.index &&
+        c.groupId === groupId &&
+        c.requestedByUserId === userId &&
+        c.sourceMessageId === a.choice?.message,
+    );
+    if (
+      !option ||
+      !option.expiresAt ||
+      !(Date.parse(option.expiresAt) > Date.now()) ||
+      !option.products.some(
+        (p) => p.id === a.product && p.price_cents === a.unit,
+      )
+    )
+      throw new ShoppingError("These options expired. Search again.");
+    term = option.itemHint;
+    shared = option.shared || a.shared || undefined;
+    members = a.shared ? a.memberIds : option.memberIds;
+  }
+  const product = await db.query(
+    "SELECT id,name,keywords FROM public.products WHERE id=$1 AND price_cents=$2",
+    [a.product, a.unit],
+  );
+  if (!product.rowCount)
+    throw new ShoppingError("Product or price changed. Search again.");
+  if (
+    (b.lines.find((l) => l.owner === userId && l.productId === a.product)
+      ?.quantity ?? 0) +
+      a.quantity >
+    999
+  )
+    throw new ShoppingError("Maximum quantity is 999.");
+  if (term) {
+    const key = termKey(term);
+    const row = product.rows[0];
+    const relevant =
+      row.keywords?.includes(key) || row.name.toLowerCase().includes(key);
+    if (a.choice || relevant) {
+      const saved = await db.query(
+        `INSERT INTO public.nomi_product_picks(group_id,user_id,term,product_id,message_id,item_index)
+      VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,
+        [
+          groupId,
+          userId,
+          key,
+          a.product,
+          a.choice?.message ?? null,
+          a.choice?.index ?? null,
+        ],
+      );
+      if (!saved.rowCount)
+        throw new ShoppingError(
+          "Already selected. Adjust the quantity in Cart.",
+        );
+    }
+  }
+  const cart =
+    b.cartId ??
+    (
+      await db.query(
+        `INSERT INTO public.carts(group_id,status) VALUES ($1,'active') ON CONFLICT(group_id) WHERE status='active' DO UPDATE SET updated_at=now() RETURNING id`,
+        [groupId],
+      )
+    ).rows[0].id;
+  const added = await db.query(
+    `INSERT INTO public.cart_items(cart_id,product_id,added_by,quantity) VALUES($1,$2,$3,$4)
+ ON CONFLICT(cart_id,product_id,added_by) DO UPDATE SET quantity=cart_items.quantity+excluded.quantity,updated_at=now() RETURNING id`,
+    [cart, a.product, userId, a.quantity],
+  );
+  if (shared !== undefined || members)
+    await setSplit(db, b, cart, added.rows[0].id, shared ?? true, members);
+  return cart;
+}
+
+// Consume the offer and add its exact matches in one transaction. Simultaneous
+// taps share the checkout lock. An invalid product rolls the entire batch back.
+export async function addRecipeProducts(
+  ctx: AgentContext,
+  products: { id: number; price_cents: number }[],
+  offerMessageId?: number,
+  shared?: boolean,
+) {
+  if (products.length > 8 || new Set(products.map(p => p.id)).size !== products.length)
+    throw new ShoppingError("Please choose up to eight different ingredients.");
+  return transaction(async (db) => {
+    await db.query("SELECT pg_advisory_xact_lock(7641,$1::int)", [ctx.groupId]);
+    const b = await basket(db, ctx);
+    if (offerMessageId !== undefined) {
+      const taken = await db.query(
+        `UPDATE public.messages SET metadata=metadata-'recipeOffer'
+         WHERE id=$1 AND thread_id=$2 AND role='assistant'
+           AND metadata->'recipeOffer'->>'userId'=$3
+           AND (metadata->'recipeOffer'->>'expiresAt')::bigint > $4
+           AND NOT EXISTS (SELECT 1 FROM public.nomi_orders
+             WHERE group_id=$5 AND created_at>=messages.created_at)`,
+        [offerMessageId, "group_" + ctx.groupId, String(ctx.userId), Date.now(), ctx.groupId],
+      );
+      if (!taken.rowCount)
+        throw new ShoppingError("That recipe offer expired or was already used. Check your cart before adding more.");
+    }
+    for (const product of products) {
+      b.cartId = await addCartItem(db, ctx, b, {
+        kind: "add", product: id.parse(product.id), unit: product.price_cents, quantity: 1, shared,
+      });
+    }
+    if (products.length)
+      await db.query("DELETE FROM public.nomi_checkout WHERE group_id=$1", [ctx.groupId]);
+  });
+}
+
 async function execute(db: PoolClient, ctx: AgentContext, a: Action) {
   const { groupId, userId } = ctx;
   // Serialize all dashboard decisions for a group, including creation of the first cart.
@@ -345,89 +469,7 @@ async function execute(db: PoolClient, ctx: AgentContext, a: Action) {
       "token" in a ? a.token : undefined,
     );
   } else if (a.kind === "add") {
-    let term = a.search;
-    let shared = a.shared;
-    let members = a.memberIds;
-    if (a.choice) {
-      const { rows } = await db.query<{ suggestions: PendingProductGroup[] }>(
-        `SELECT metadata->'suggestions' AS suggestions FROM public.messages
-      WHERE thread_id=$1 AND role='assistant' AND metadata->>'reply_to_message_id'=$2
-      AND NOT EXISTS (SELECT 1 FROM public.nomi_orders WHERE group_id=$3 AND created_at>=messages.created_at)
-      ORDER BY id DESC LIMIT 1`,
-        ["group_" + groupId, String(a.choice.message), groupId],
-      );
-      const option = rows[0]?.suggestions?.find(
-        (c) =>
-          c.itemIndex === a.choice?.index &&
-          c.groupId === groupId &&
-          c.requestedByUserId === userId &&
-          c.sourceMessageId === a.choice?.message,
-      );
-      if (
-        !option ||
-        !option.expiresAt ||
-        !(Date.parse(option.expiresAt) > Date.now()) ||
-        !option.products.some(
-          (p) => p.id === a.product && p.price_cents === a.unit,
-        )
-      )
-        throw new ShoppingError("These options expired. Search again.");
-      term = option.itemHint;
-      shared = option.shared || a.shared || undefined;
-      members = a.shared ? a.memberIds : option.memberIds;
-    }
-    const product = await db.query(
-      "SELECT id,name,keywords FROM public.products WHERE id=$1 AND price_cents=$2",
-      [a.product, a.unit],
-    );
-    if (!product.rowCount)
-      throw new ShoppingError("Product or price changed. Search again.");
-    if (
-      (b.lines.find((l) => l.owner === userId && l.productId === a.product)
-        ?.quantity ?? 0) +
-        a.quantity >
-      999
-    )
-      throw new ShoppingError("Maximum quantity is 999.");
-    if (term) {
-      const key = termKey(term);
-      const row = product.rows[0];
-      const relevant =
-        row.keywords?.includes(key) || row.name.toLowerCase().includes(key);
-      if (a.choice || relevant) {
-        const saved = await db.query(
-          `INSERT INTO public.nomi_product_picks(group_id,user_id,term,product_id,message_id,item_index)
-        VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,
-          [
-            groupId,
-            userId,
-            key,
-            a.product,
-            a.choice?.message ?? null,
-            a.choice?.index ?? null,
-          ],
-        );
-        if (!saved.rowCount)
-          throw new ShoppingError(
-            "Already selected. Adjust the quantity in Cart.",
-          );
-      }
-    }
-    const cart =
-      b.cartId ??
-      (
-        await db.query(
-          `INSERT INTO public.carts(group_id,status) VALUES ($1,'active') ON CONFLICT(group_id) WHERE status='active' DO UPDATE SET updated_at=now() RETURNING id`,
-          [groupId],
-        )
-      ).rows[0].id;
-    const added = await db.query(
-      `INSERT INTO public.cart_items(cart_id,product_id,added_by,quantity) VALUES($1,$2,$3,$4)
-   ON CONFLICT(cart_id,product_id,added_by) DO UPDATE SET quantity=cart_items.quantity+excluded.quantity,updated_at=now() RETURNING id`,
-      [cart, a.product, userId, a.quantity],
-    );
-    if (shared !== undefined || members)
-      await setSplit(db, b, cart, added.rows[0].id, shared ?? true, members);
+    await addCartItem(db, ctx, b, a);
   } else if (a.kind === "clear" && b.cartId) {
     await db.query("DELETE FROM public.nomi_shared_lines WHERE cart_id=$1", [
       b.cartId,
@@ -752,23 +794,28 @@ export function stripeEnabled() {
   );
 }
 export type ShoppingState = Omit<Awaited<ReturnType<typeof execute>>, "notice">;
-export async function shopping(
-  ctx: AgentContext,
-  action: Action = { kind: "view" },
-) {
+async function transaction<T>(work: (db: PoolClient) => Promise<T>) {
   const db = await pool.connect();
-  let result: Awaited<ReturnType<typeof execute>>;
   try {
     await db.query("BEGIN");
-    result = await execute(db, ctx, actionSchema.parse(action));
+    const result = await work(db);
     await db.query("COMMIT");
+    return result;
   } catch (e) {
     await db.query("ROLLBACK");
     throw e;
   } finally {
     db.release();
   }
-  const { notice, ...state } = result;
+}
+
+export async function shopping(
+  ctx: AgentContext,
+  action: Action = { kind: "view" },
+) {
+  const { notice, ...state } = await transaction((db) => execute(db, ctx, actionSchema.parse(action)));
+  if (state.posted && action.kind === "confirm_split")
+    await pushExpense(ctx, action.order);
   if (notice) await publishNotice(notice);
   return state;
 }

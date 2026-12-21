@@ -1,10 +1,10 @@
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
-import { groceryMCPServer } from "./GroceryMCPServer";
+import { createGroceryMCPServer } from "./GroceryMCPServer";
 
 async function main() {
   const transport = new StdioServerTransport();
 
-  await groceryMCPServer.connect(transport);
+  await createGroceryMCPServer().connect(transport);
 }
 
 main().catch((error) => {
