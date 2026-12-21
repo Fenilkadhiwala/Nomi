@@ -329,6 +329,34 @@ export function Order({
           </T>
         }
       />
+      <Btn
+        tone="soft"
+        icon={Download}
+        busy={downloading}
+        disabled={downloading}
+        onPress={async () => {
+          setDownloadError("");
+          setDownloading(true);
+          try {
+            const result = await api<{ url: string }>(
+              `orders/${order}/receipt`,
+              {},
+            );
+            await Linking.openURL(origin + result.url);
+          } catch (error) {
+            setDownloadError(
+              error instanceof Error
+                ? error.message
+                : "Couldn’t download this receipt.",
+            );
+          } finally {
+            setDownloading(false);
+          }
+        }}
+      >
+        Download receipt PDF
+      </Btn>
+      {!!downloadError && <T color={c.red}>{downloadError}</T>}
       {expanded && (
         <>
           {editing && (
@@ -369,34 +397,6 @@ export function Order({
               fee={editing ? fee : o.fee}
             />
           )}
-          <Btn
-            tone="soft"
-            icon={Download}
-            busy={downloading}
-            disabled={downloading}
-            onPress={async () => {
-              setDownloadError("");
-              setDownloading(true);
-              try {
-                const result = await api<{ url: string }>(
-                  `orders/${order}/receipt`,
-                  {},
-                );
-                await Linking.openURL(origin + result.url);
-              } catch (error) {
-                setDownloadError(
-                  error instanceof Error
-                    ? error.message
-                    : "Couldn’t download this receipt.",
-                );
-              } finally {
-                setDownloading(false);
-              }
-            }}
-          >
-            Download receipt PDF
-          </Btn>
-          {!!downloadError && <T color={c.red}>{downloadError}</T>}
           {editing && (
             <>
               <Btn

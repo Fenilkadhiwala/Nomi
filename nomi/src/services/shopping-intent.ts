@@ -546,10 +546,16 @@ function allocationText(text: string) {
 }
 
 function itemSplitCommand(text: string) {
+  if (/^(?:only|just)?\s*for\s+(?:me|myself|everyone|all|the group)\b/.test(text))
+    return null;
   const normalized = allocationText(text).replace(
     /^(?:please )?(?:remember to |make sure to )?/,
     "",
   );
+  // A recipient-only follow-up such as "Only for me" has no product term.
+  // Never reinterpret "only" as the name of a cart item.
+  if (/^(?:only|just)?\s*for\s+(?:me|myself|everyone|all|the group)\b/.test(normalized))
+    return null;
   // Only an explicit assignment can override the normal negation guard.
   const optOut = normalized.match(
     /^i (?:will not|won't|don't|do not|can't|cannot) (?:have|eat|use|want) ([^,;]+?)[, ]+so (?:that|it)(?:'s| is) (?:only )?for (.+)$/,
@@ -748,6 +754,8 @@ export function checkoutCommand(message: string) {
 }
 function parseCheckout(message: string) {
   const t = commandText(message).replaceAll("’", "'");
+  if (/^(?:only|just)?\s*for\s+(?:me|myself|everyone|all|the group)\b/.test(t))
+    return null;
   if (
     /^(?:(?:can|could|would) you )?(?:please )?(?:show(?: me)?|view|display|check|what(?:'s| is)|how (?:is|are)|give me|tell me) .*\b(?:splits?|split{1,2}ing|shares?|breakdown|divided)\b/.test(
       t,

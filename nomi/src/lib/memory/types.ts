@@ -38,6 +38,12 @@ export type ConversationContext = {
 
   currentUser: UserContext;
 
+  currentQuote?: {
+    id: string;
+    author: string;
+    content: string;
+  };
+
   group: GroupContext;
 
   conversationHistory: ConversationMessage[];

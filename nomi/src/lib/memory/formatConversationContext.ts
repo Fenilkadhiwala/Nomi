@@ -252,6 +252,8 @@ export function formatContextualUserRequest(
       senderName: context.currentUser.name,
 
       message: userMessage,
+
+      repliedTo: context.currentQuote,
     },
   });
 }

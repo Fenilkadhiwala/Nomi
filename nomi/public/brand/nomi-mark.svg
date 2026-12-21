@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="Nomi">
+  <rect width="1024" height="1024" fill="#4038B8"/>
+  <circle cx="512" cy="512" r="326" fill="#F7F4EA"/>
+  <path d="M372 415v-34c0-82 61-143 140-143s140 61 140 143v34" fill="none" stroke="#24213D" stroke-width="48" stroke-linecap="round"/>
+  <path d="M302 402h420l-36 306c-8 66-46 96-111 96H449c-65 0-103-30-111-96Z" fill="#FFFFFF" stroke="#24213D" stroke-width="32" stroke-linejoin="round"/>
+  <circle cx="432" cy="565" r="23" fill="#24213D"/>
+  <circle cx="592" cy="565" r="23" fill="#24213D"/>
+  <path d="M444 651c45 44 91 44 136 0" fill="none" stroke="#24213D" stroke-width="28" stroke-linecap="round"/>
+  <ellipse cx="377" cy="622" rx="34" ry="20" fill="#FF9B82"/>
+  <ellipse cx="647" cy="622" rx="34" ry="20" fill="#FF9B82"/>
+  <path d="M742 248c8 35 24 51 59 59-35 8-51 24-59 59-8-35-24-51-59-59 35-8 51-24 59-59Z" fill="#CFF28A"/>
+</svg>

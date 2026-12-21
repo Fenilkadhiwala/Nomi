@@ -11,7 +11,15 @@ export function getCompiledGraph() {
         process.env.DATABASE_URL!,
       );
 
-      await checkpointer.setup();
+      // Setup executes schema DDL. Running it in every serverless cold start
+      // adds latency and can race with another production instance. Production
+      // tables are persistent and already migrated; keep setup available for
+      // local development or an explicit one-off migration.
+      if (
+        process.env.NODE_ENV !== "production" ||
+        process.env.LANGGRAPH_SETUP === "true"
+      )
+        await checkpointer.setup();
 
       return builder.compile({
         checkpointer,

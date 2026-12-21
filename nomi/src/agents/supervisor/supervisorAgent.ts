@@ -6,6 +6,7 @@ import {
 } from "@/src/services/shopping-intent";
 import { llm } from "@/src/lib/langchain/chat";
 import { z } from "zod";
+import { shoppingCommandNode } from "@/src/lib/graph/nodes/ShoppingCommandNode";
 
 import { createGroceryAgentTool } from "@/src/tools/supervisor/GroceryAgentTool";
 
@@ -73,7 +74,7 @@ export class SupervisorAgent {
             }),
           )
           .min(1)
-          .max(20),
+          .max(8),
         steps: z.array(z.string().min(1).max(300)).min(1).max(12),
       });
       try {
@@ -97,28 +98,20 @@ export class SupervisorAgent {
         ].join("\n\n");
         const addRequest =
           "Add " + plan.ingredients.map((i) => i.grocery).join(", ");
-        const recipeGroceryTool = createGroceryAgentTool(
-          context,
-          [],
-          conversationContext,
-          addRequest,
-        );
-        const raw = await recipeGroceryTool.invoke({ message: addRequest });
-        const result = typeof raw === "string" ? JSON.parse(raw) : raw;
-        if (
-          !result ||
-          typeof result !== "object" ||
-          !("lastResponse" in result) ||
-          !("pendingOptions" in result) ||
-          typeof result.lastResponse !== "string" ||
-          !Array.isArray(result.pendingOptions)
-        )
-          throw new Error("Invalid recipe grocery result.");
-        const response = [recipe, formatAIResponse(result.lastResponse)]
+        // Recipe ingredients are already structured and trusted here. Send
+        // them through the deterministic cart command rather than asking a
+        // second model to rediscover the intent or sharing rule.
+        const result = await shoppingCommandNode({
+          message: addRequest,
+          senderId: String(context.userId),
+          groupId: context.groupId,
+          pendingOptions: [],
+        } as never);
+        const response = [recipe, formatAIResponse(result.lastResponse ?? "")]
           .filter(Boolean)
           .join("\n\n");
         await onChunk?.(response);
-        return { response, pendingOptions: result.pendingOptions };
+        return { response, pendingOptions: result.pendingOptions ?? [] };
       } catch (error) {
         console.warn(
           "Recipe planning unavailable",
@@ -152,7 +145,13 @@ export class SupervisorAgent {
           },
         ],
         onChunk,
-      );
+      ).catch((error: unknown) => {
+        console.warn(
+          "Cooking response unavailable",
+          error instanceof Error ? error.name : "unknown",
+        );
+        return "I couldn’t prepare the recipe just now. Please try that recipe request once more.";
+      });
       return { response, pendingOptions: [] };
     }
     // 1. INITIALIZE SUPERVISOR TOOLS
@@ -483,7 +482,13 @@ MEMORY ROUTING RULES:
         { role: "user", content: JSON.stringify(finalPayload) },
       ],
       onChunk,
-    );
+    ).catch((error: unknown) => {
+      console.warn(
+        "Conversation response unavailable",
+        error instanceof Error ? error.name : "unknown",
+      );
+      return "I couldn’t respond just now. Please try that message once more.";
+    });
     return { response: finalResponse, pendingOptions: updatedPendingOptions };
   }
 }

@@ -38,6 +38,10 @@ export function addressesHousemate(message: string) {
 export async function targetClassifierNode(
   state: State,
 ): Promise<Partial<State>> {
+  // Punctuation-only messages are ordinary group-chat acknowledgements. They
+  // must not consume an AI request or replay the quoted message as an action.
+  if (!/[\p{L}\p{N}]/u.test(state.message))
+    return { target: "household", lastResponse: "" };
   if (addressesHousemate(state.message))
     return { target: "household", lastResponse: "" };
   if (

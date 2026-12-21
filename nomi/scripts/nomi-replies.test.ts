@@ -125,6 +125,21 @@ test("thanks after a split is isolated from prior requests, checkout, and memory
   assert.equal(gratitudeTarget("Thanks, add bread"), undefined);
 });
 
+test("punctuation-only group replies stay silent without calling the model", async (t) => {
+  const model = t.mock.method(llm, "withStructuredOutput", () =>
+    assert.fail("punctuation must not call the model"),
+  );
+  const result = await builder.compile().invoke({
+    message: "..",
+    senderId: "7",
+    groupId: 4,
+    lastResponse: "",
+  });
+  assert.equal(result.lastResponse, "");
+  assert.equal(result.target, "household");
+  assert.equal(model.mock.callCount(), 0);
+});
+
 test("one-off allocations cannot trigger preference extraction, explicit recall still works", async (t) => {
   const memory = new MemoryAgent();
   const request = (message: string) =>

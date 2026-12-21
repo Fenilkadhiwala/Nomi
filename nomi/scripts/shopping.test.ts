@@ -1802,6 +1802,11 @@ test("recipe requests do not become catalog searches", () => {
   assert.equal(cookingQuestion("Add milk to the cart for this recipe"), false);
 });
 
+test("recipient-only follow-ups never become a cart item named only", () => {
+  assert.equal(checkoutCommand("Only for me"), null);
+  assert.equal(checkoutCommand("Just for myself"), null);
+});
+
 test("follow-up splits stay distinct from orders, additions and questions", () => {
   assert.deepEqual(
     checkoutCommand("Nomi, can you split it with Fenil Kadhiwala?"),

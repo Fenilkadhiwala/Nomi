@@ -194,6 +194,7 @@ export async function getChatResponse(
 
       currentMessageId: userMessage.id,
     });
+    conversationContext.currentQuote = reference.metadata.quote;
 
     console.log("Nomi context initialized:", {
       userId: conversationContext.currentUser.id,
