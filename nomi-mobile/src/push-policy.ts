@@ -21,6 +21,11 @@ export function pushDestination(
     return;
   return {
     groupId,
-    tab: data.type === "expense" ? "Expenses" : "Chat",
+    tab:
+      data.type === "decision"
+        ? "Cart"
+        : data.type === "expense"
+          ? "Expenses"
+          : "Chat",
   } as const;
 }

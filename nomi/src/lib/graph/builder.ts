@@ -5,7 +5,7 @@ import { gratitudeNode, gratitudeTarget } from "./nodes/GratitudeNode";
 import { shoppingCommandNode } from "./nodes/ShoppingCommandNode";
 import { recipeNode, recipeTurn } from "./nodes/RecipeNode";
 import {
-  groceryList,
+  consentRequest,groceryList,
   browseTerm,
   freshAdd,
   clearCartRequest,
@@ -76,6 +76,7 @@ export const builder = new StateGraph(GraphState)
     if (addressesHousemate(message)) return "classify_target";
     if (productLinks(message).length) return "links";
     if (recipeTurn(message)) return "recipe";
+    if (consentRequest(message)) return "command";
     if (checkoutCommand(message)) return "checkout";
     if (
       !clearCartRequest(message) &&

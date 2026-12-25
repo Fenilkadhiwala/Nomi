@@ -9,6 +9,7 @@ import {
   clearCartRequest,
   learnedPick,
   parseAdd,
+  consentRequest,
 } from "@/src/services/shopping-intent";
 
 import { createAgentContext } from "@/src/types/agentContext";
@@ -83,9 +84,24 @@ export async function shoppingCommandNode(
         clarification: true,
         lastResponse: "Which product from that message should I add?",
       };
+    const request = state.repeat ? undefined : consentRequest(state.message);
+    const limits = request?.terms;
+    if (limits && (limits.cap ?? 0) < 0)
+      return {
+        pendingOptions,
+        clarification: true,
+        lastResponse: "Choose a positive maximum price.",
+      };
     const command = state.repeat
       ? { items: state.repeat.items, shared: undefined, memberIds: undefined }
-      : parseAdd(state.message, group.members, ctx.userId);
+      : parseAdd(request?.text ?? state.message, group.members, ctx.userId);
+    if (!command && request)
+      return {
+        pendingOptions,
+        clarification: true,
+        lastResponse:
+          "Please send the item and maximum separately, like add milk under $4.",
+      };
     if (!command) return { lastResponse: "", pendingOptions };
     if ("error" in command)
       return { lastResponse: command.error, pendingOptions };
@@ -106,10 +122,15 @@ export async function shoppingCommandNode(
         allowPersonalization:
           !state.repeat && !shared && !itemHint.includes(" "),
       });
-      const term = preference.resolvedItemHint.toLowerCase();
-      const products = state.repeat?.pick
+      const term =
+        limits?.rule === "lactose-free" && !/lactose/i.test(itemHint)
+          ? "lactose free " + itemHint
+          : preference.resolvedItemHint.toLowerCase();
+      let products: PendingProductGroup["products"] = state.repeat?.pick
         ? [{ ...state.repeat.pick, brand: null }]
         : await lookupCatalogTerm(term, true);
+      if (limits?.rule === "lactose-free")
+        products = products.filter((p) => /\blactose[ -]free\b/i.test(p.name));
       if (!products.length) {
         notices.push(
           "No exact matches for " + term + ". Try a shorter product name.",
@@ -134,6 +155,7 @@ export async function shoppingCommandNode(
         await shopping(ctx, {
           kind: "add",
           product: product.id,
+          limits,
           unit: product.price_cents,
           quantity,
           shared,
@@ -152,6 +174,7 @@ export async function shoppingCommandNode(
       } else {
         pendingOptions.push({
           itemIndex,
+          limits,
           itemHint,
           quantity,
           products,

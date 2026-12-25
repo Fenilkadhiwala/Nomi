@@ -13,6 +13,7 @@ try {
   await db.query(
     await readFile(new URL("./shopping.sql", import.meta.url), "utf8"),
   );
+  await db.query(await readFile(new URL("./consent.sql", import.meta.url), "utf8"));
   await applyPhotos(db);
   console.log("Shopping tables are ready.");
 } catch (error) {

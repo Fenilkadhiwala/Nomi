@@ -1,4 +1,15 @@
 import {
+  decisionOwners,
+  planningActions,
+  deliveryAction,
+  prepare,
+  plan,
+  profiles,
+  writable,
+} from "./planning";
+import { blocked, discrepancy, recordCharge } from "./expense.service";
+import { pushDecision } from "./chat-push";
+import {
   PaymentAgent,
   ShoppingError,
   activeReview,
@@ -30,6 +41,8 @@ const id = z.int().positive().max(2147483647);
 const participants = z.array(id).min(1).max(500);
 const version = z.string().length(64);
 export const actionSchema = z.discriminatedUnion("kind", [
+  ...planningActions,
+  deliveryAction,
   z.object({ kind: z.literal("view") }),
   z.object({ kind: z.literal("clear"), version }),
   z.object({
@@ -56,6 +69,12 @@ export const actionSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("add"),
     product: id,
+    limits: z
+      .object({
+        cap: z.int().min(0).max(100000000).optional(),
+        rule: z.enum(["ask", "any", "skip", "lactose-free"]),
+      })
+      .optional(),
     quantity: id.max(999),
     unit: z.int().nonnegative(),
     shared: z.boolean().optional(),
@@ -91,6 +110,7 @@ export const actionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("cancel"), order: id }),
   z.object({
     kind: z.literal("paid"),
+    reportExcess: z.literal(true).optional(),
     order: id,
     totals: z.array(z.int().min(0).max(100000000)).optional(),
     fee: z.int().min(0).max(1000000),
@@ -111,7 +131,9 @@ export function fingerprint(b: Basket) {
   return createHash("sha256").update(JSON.stringify(b)).digest("hex");
 }
 export function orderRevision(order: Receipt) {
-  return createHash("sha256").update(JSON.stringify(order)).digest("hex");
+  return createHash("sha256")
+    .update(JSON.stringify({ ...order, revision: undefined }))
+    .digest("hex");
 }
 
 async function basket(
@@ -138,7 +160,7 @@ async function basket(
   const lines = cartId
     ? (
         await db.query<Line>(
-          `SELECT i.id::int,i.product_id::int AS "productId",concat_ws(' ',p.brand,p.name,p.pack_size) AS name,p.price_cents::int AS unit,i.quantity::int,i.added_by::int AS owner,p.image_url AS "imageUrl",
+          `SELECT i.id::int,i.product_id::int AS "productId",concat_ws(' ',p.brand,p.name,p.pack_size) AS name,p.price_cents::int AS unit, CASE WHEN to_jsonb(p)->>'category' IN ('dairy','produce','meat','seafood','bakery') THEN true END AS perishable,i.quantity::int,i.added_by::int AS owner,p.image_url AS "imageUrl",
  (SELECT member_ids FROM public.nomi_shared_lines WHERE cart_id=i.cart_id AND item_id=i.id) AS "memberIds",
  EXISTS (SELECT 1 FROM public.nomi_shared_lines s WHERE s.cart_id=i.cart_id AND s.item_id=i.id) AS shared
  FROM public.cart_items i JOIN public.products p ON p.id=i.product_id WHERE i.cart_id=$1 ORDER BY i.id FOR SHARE OF p`,
@@ -146,7 +168,8 @@ async function basket(
         )
       ).rows
     : [];
-  return { cartId, members, lines };
+  for (const l of lines) if (!l.perishable) delete l.perishable;
+  return prepare(db, groupId, { cartId, members, lines });
 }
 
 async function receipts(db: PoolClient, group: number) {
@@ -192,7 +215,23 @@ async function setSplit(
     );
 }
 
-async function addCartItem(db: PoolClient, { groupId, userId }: AgentContext, b: Basket, a: Extract<Action, { kind: "add" }>) {
+async function addCartItem(
+  db: PoolClient,
+  { groupId, userId }: AgentContext,
+  b: Basket,
+  a: Extract<Action, { kind: "add" }>,
+) {
+  writable(b);
+  if (
+    b.lines.some(
+      (l) =>
+        l.owner === userId &&
+        l.productId === a.product &&
+        (l.pending || l.consent?.quote),
+    )
+  )
+    throw new ShoppingError("Resolve the existing quote before adding more.");
+  let limits = a.limits;
   let term = a.search;
   let shared = a.shared;
   let members = a.memberIds;
@@ -220,10 +259,18 @@ async function addCartItem(db: PoolClient, { groupId, userId }: AgentContext, b:
       )
     )
       throw new ShoppingError("These options expired. Search again.");
+    limits = option.limits;
     term = option.itemHint;
     shared = option.shared || a.shared || undefined;
     members = a.shared ? a.memberIds : option.memberIds;
   }
+  if (
+    limits &&
+    b.lines.some((l) => l.owner === userId && l.productId === a.product)
+  )
+    throw new ShoppingError(
+      "This product is already in Cart. Update its quantity and limit there.",
+    );
   const product = await db.query(
     "SELECT id,name,keywords FROM public.products WHERE id=$1 AND price_cents=$2",
     [a.product, a.unit],
@@ -274,6 +321,18 @@ async function addCartItem(db: PoolClient, { groupId, userId }: AgentContext, b:
  ON CONFLICT(cart_id,product_id,added_by) DO UPDATE SET quantity=cart_items.quantity+excluded.quantity,updated_at=now() RETURNING id`,
     [cart, a.product, userId, a.quantity],
   );
+  await db.query(
+    "INSERT INTO public.nomi_consent(cart_id,line_id,terms) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+    [
+      cart,
+      added.rows[0].id,
+      {
+        original: product.rows[0].name,
+        cap: limits?.cap ?? a.unit,
+        rule: limits?.rule ?? "ask",
+      },
+    ],
+  );
   if (shared !== undefined || members)
     await setSplit(db, b, cart, added.rows[0].id, shared ?? true, members);
   return cart;
@@ -287,7 +346,10 @@ export async function addRecipeProducts(
   offerMessageId?: number,
   shared?: boolean,
 ) {
-  if (products.length > 8 || new Set(products.map(p => p.id)).size !== products.length)
+  if (
+    products.length > 8 ||
+    new Set(products.map((p) => p.id)).size !== products.length
+  )
     throw new ShoppingError("Please choose up to eight different ingredients.");
   return transaction(async (db) => {
     await db.query("SELECT pg_advisory_xact_lock(7641,$1::int)", [ctx.groupId]);
@@ -300,18 +362,32 @@ export async function addRecipeProducts(
            AND (metadata->'recipeOffer'->>'expiresAt')::bigint > $4
            AND NOT EXISTS (SELECT 1 FROM public.nomi_orders
              WHERE group_id=$5 AND created_at>=messages.created_at)`,
-        [offerMessageId, "group_" + ctx.groupId, String(ctx.userId), Date.now(), ctx.groupId],
+        [
+          offerMessageId,
+          "group_" + ctx.groupId,
+          String(ctx.userId),
+          Date.now(),
+          ctx.groupId,
+        ],
       );
       if (!taken.rowCount)
-        throw new ShoppingError("That recipe offer expired or was already used. Check your cart before adding more.");
+        throw new ShoppingError(
+          "That recipe offer expired or was already used. Check your cart before adding more.",
+        );
     }
     for (const product of products) {
       b.cartId = await addCartItem(db, ctx, b, {
-        kind: "add", product: id.parse(product.id), unit: product.price_cents, quantity: 1, shared,
+        kind: "add",
+        product: id.parse(product.id),
+        unit: product.price_cents,
+        quantity: 1,
+        shared,
       });
     }
     if (products.length)
-      await db.query("DELETE FROM public.nomi_checkout WHERE group_id=$1", [ctx.groupId]);
+      await db.query("DELETE FROM public.nomi_checkout WHERE group_id=$1", [
+        ctx.groupId,
+      ]);
   });
 }
 
@@ -327,7 +403,44 @@ async function execute(db: PoolClient, ctx: AgentContext, a: Action) {
   let posted = false;
   const agent = new PaymentAgent();
   let report: { name: string; order: number } | undefined;
-  if (a.kind === "report") {
+  if (
+    [
+      "add",
+      "clear",
+      "share_line",
+      "cart_split",
+      "common",
+      "edit",
+      "terms",
+      "deadline",
+      "usage",
+    ].includes(a.kind)
+  )
+    writable(b);
+  if (["checkout", "review", "continue", "claim"].includes(a.kind)) {
+    if (b.deadline && b.deadline.cutoff > Date.now())
+      throw new ShoppingError(
+        "Wait until the deadline or ask the organizer to freeze now.",
+      );
+    if (b.lines.some((l) => l.pending))
+      throw new ShoppingError(
+        "Waiting for item owners to approve or skip changes in Cart.",
+      );
+    if (blocked(b))
+      throw new ShoppingError(
+        "An item has no eligible members. Adjust its split before checkout.",
+      );
+  }
+  if (
+    a.kind === "unavailable" ||
+    a.kind === "quote" ||
+    a.kind === "decision" ||
+    a.kind === "terms" ||
+    a.kind === "usage" ||
+    a.kind === "deadline"
+  ) {
+    await plan(db, groupId, userId, b, a);
+  } else if (a.kind === "report") {
     const matched = b.members.filter((m) =>
       [m.name.toLowerCase(), m.name.toLowerCase().split(" ")[0]].includes(
         a.payee.toLowerCase(),
@@ -352,7 +465,7 @@ async function execute(db: PoolClient, ctx: AgentContext, a: Action) {
       [order, userId, a.cents],
     );
     report = { name: matched[0].name, order };
-  } else if (a.kind === "order_split") {
+  } else if (a.kind === "order_split" || a.kind === "delivery") {
     // The group lock also serializes payment, expense posting and repayment.
     const order = (await receipts(db, groupId)).find((o) => o.id === a.order);
     if (!order || order.status === "cancelled" || order.mode === "stripe_test")
@@ -371,26 +484,54 @@ async function execute(db: PoolClient, ctx: AgentContext, a: Action) {
           order.id +
           ".",
       );
-    const scope = new Set(a.onlyLines ?? order.basket.lines.map((l) => l.id));
-    const exceptions = new Map(a.exceptions.map((e) => [e.line, e.memberIds]));
-    if (
-      !scope.size ||
-      exceptions.size !== a.exceptions.length ||
-      [...scope].some((id) => !order.basket.lines.some((l) => l.id === id)) ||
-      a.exceptions.some(
-        (e) =>
-          !scope.has(e.line) || !validRecipients(order.basket, e.memberIds),
+    let revised: Basket;
+    if (a.kind === "delivery") {
+      if (order.status !== "paid" || order.payer !== userId)
+        throw new ShoppingError("Only the payer can reconcile a paid order.");
+      const items = new Map(a.items.map((d) => [d.line, d]));
+      if (
+        items.size !== a.items.length ||
+        items.size !== order.basket.lines.length
       )
-    )
-      throw new ShoppingError("Check the order items and participants.");
-    const revised = {
-      ...order.basket,
-      lines: order.basket.lines.map((l) =>
-        scope.has(l.id)
-          ? { ...l, shared: true, memberIds: exceptions.get(l.id) ?? null }
-          : l,
-      ),
-    };
+        throw new ShoppingError("Check every delivery line.");
+      revised = {
+        ...order.basket,
+        lines: order.basket.lines.map((l) => {
+          const d = items.get(l.id);
+          if (!d || d.quantity > l.quantity || d.refunded > d.charged)
+            throw new ShoppingError("Check quantities and refunds.");
+          const { net } = discrepancy(l, d);
+          return { ...l, delivery: d, actualCents: net };
+        }),
+      };
+      if (!split(revised).total && order.fee) revised.feeOwner = order.payer;
+      else delete revised.feeOwner;
+    } else {
+      const scope = new Set(a.onlyLines ?? order.basket.lines.map((l) => l.id));
+      const exceptions = new Map(
+        a.exceptions.map((e) => [e.line, e.memberIds]),
+      );
+      if (
+        !scope.size ||
+        exceptions.size !== a.exceptions.length ||
+        [...scope].some((id) => !order.basket.lines.some((l) => l.id === id)) ||
+        a.exceptions.some(
+          (e) =>
+            !scope.has(e.line) || !validRecipients(order.basket, e.memberIds),
+        )
+      )
+        throw new ShoppingError("Check the order items and participants.");
+      revised = {
+        ...order.basket,
+        lines: order.basket.lines.map((l) =>
+          scope.has(l.id)
+            ? { ...l, shared: true, memberIds: exceptions.get(l.id) ?? null }
+            : l,
+        ),
+      };
+    }
+    if (blocked(revised))
+      throw new ShoppingError("No eligible members for this split.");
     const { shares } = split(revised, order.fee);
     const locked = await db.query<{ member_id: number; cents: number }>(
       "SELECT member_id,cents FROM public.nomi_repayments WHERE order_id=$1 UNION ALL SELECT member_id,cents FROM public.nomi_repayment_claims WHERE order_id=$1",
@@ -543,6 +684,12 @@ async function execute(db: PoolClient, ctx: AgentContext, a: Action) {
             b.members.some((m) => m.id === item.owner)))
     )
       throw new ShoppingError("You can only edit your own items.");
+    if (a.quantity && item.owner !== userId && a.quantity !== item.quantity)
+      throw new ShoppingError("Only the owner can change quantity.");
+    if (a.quantity && item.consent?.quote && item.quantity !== a.quantity)
+      throw new ShoppingError(
+        "Remove the quoted line and add it again to change quantity.",
+      );
     if (!a.quantity)
       await db.query(
         "DELETE FROM public.cart_items WHERE id=$1 AND cart_id=$2",
@@ -685,11 +832,14 @@ async function execute(db: PoolClient, ctx: AgentContext, a: Action) {
           throw new ShoppingError("Check each receipt line.");
         const receipt = {
           ...order.basket,
-          lines: order.basket.lines.map((line, i) => ({
-            ...line,
-            actualCents: a.totals?.[i],
-          })),
+          lines: order.basket.lines.map((line, i) =>
+            recordCharge(line, a.totals?.[i] ?? line.unit * line.quantity),
+          ),
         };
+        if (receipt.lines.some((l) => l.delivery) && !a.reportExcess)
+          throw new ShoppingError(
+            "A total exceeds the approved limit. Update the app to report an overcharge separately.",
+          );
         if (!split(receipt).total)
           throw new ShoppingError("Cancel the order if nothing was purchased.");
         split(receipt, a.fee);
@@ -712,6 +862,8 @@ async function execute(db: PoolClient, ctx: AgentContext, a: Action) {
   }
   const current = a.kind === "view" ? b : await basket(db, ctx);
   if (a.kind === "share_line") {
+    if (blocked(current))
+      throw new ShoppingError("No eligible members. Check usage in Cart.");
     const saved = current.lines.find((l) => l.id === sharedLineId);
     if (
       !saved?.shared ||
@@ -742,7 +894,16 @@ async function execute(db: PoolClient, ctx: AgentContext, a: Action) {
       })
     )
       throw new ShoppingError("Unable to verify all shares. No cart change.");
+    if (blocked(current))
+      throw new ShoppingError("No eligible members. Check usage in Cart.");
     split(current);
+  }
+  // A fully skipped round must not leave the next shopping trip frozen.
+  if (current.deadline && !current.lines.length) {
+    await db.query("DELETE FROM public.nomi_deadlines WHERE cart_id=$1", [
+      current.cartId,
+    ]);
+    delete current.deadline;
   }
   const currentVersion = fingerprint(current);
   const priorReview =
@@ -754,7 +915,7 @@ async function execute(db: PoolClient, ctx: AgentContext, a: Action) {
     await db.query("DELETE FROM public.nomi_checkout WHERE group_id=$1", [
       groupId,
     ]);
-  if (priorReview)
+  if (priorReview && !blocked(current))
     await agent.advance(
       db,
       groupId,
@@ -774,6 +935,8 @@ async function execute(db: PoolClient, ctx: AgentContext, a: Action) {
     )
   ).rows;
   return {
+    notifyOwner: await decisionOwners(db, current),
+    preferences: (await profiles(db, groupId)).get(userId),
     claims,
     sharedLineId,
     report,
@@ -793,7 +956,10 @@ export function stripeEnabled() {
     !!process.env.APP_ORIGIN
   );
 }
-export type ShoppingState = Omit<Awaited<ReturnType<typeof execute>>, "notice">;
+export type ShoppingState = Omit<
+  Awaited<ReturnType<typeof execute>>,
+  "notice" | "notifyOwner"
+>;
 async function transaction<T>(work: (db: PoolClient) => Promise<T>) {
   const db = await pool.connect();
   try {
@@ -813,7 +979,11 @@ export async function shopping(
   ctx: AgentContext,
   action: Action = { kind: "view" },
 ) {
-  const { notice, ...state } = await transaction((db) => execute(db, ctx, actionSchema.parse(action)));
+  const { notice, notifyOwner, ...state } = await transaction((db) =>
+    execute(db, ctx, actionSchema.parse(action)),
+  );
+  await Promise.all(notifyOwner.map((id) => pushDecision(ctx, id)));
+  for (const o of state.orders) o.revision = orderRevision(o);
   if (state.posted && action.kind === "confirm_split")
     await pushExpense(ctx, action.order);
   if (notice) await publishNotice(notice);

@@ -176,6 +176,7 @@ test(
       const migration = await readFile("scripts/shopping.sql", "utf8");
       await query(migration);
       await query(migration);
+      await query(await readFile("scripts/consent.sql","utf8"));
       t.mock.method(pool, "connect", async () => ({ query, release() {} }));
       t.mock.method(pool, "query", query);
       await query(await readFile("scripts/migrations/chat-push.sql", "utf8"));
@@ -250,7 +251,9 @@ test(
         await assert.rejects(shopping(other, approval), /Only/);
         return approval;
       }
-      const checkout = await approval(personal.version);
+      let capped=personal;
+      for(const l of personal.basket.lines)capped=await shopping({...a,userId:l.owner},{kind:"terms",version:capped.version,line:l.id,cap:250,rule:"ask"});
+      const checkout = await approval(capped.version);
       const placed = await shopping(a, checkout);
       assert.equal(placed.basket.lines.length, 0);
       assert.equal(placed.orders.length, 1);
@@ -751,7 +754,7 @@ test(
         assert.match((await chat(2, invalid)).lastResponse!, /No cart change/);
         assert.equal((await shopping(a)).version, corrected.version);
       }
-      const more = await shopping(a, {
+      const more = await shopping({...a,userId:corrected.basket.lines[4].owner}, {
         kind: "edit",
         line: corrected.basket.lines[4].id,
         quantity: 3,
@@ -1159,6 +1162,59 @@ test(
         assert.equal(direct.recipeOffer,null);
         assert.equal(direct.pendingOptions.length,1);
         assert.deepEqual(await purchases(),[[503,2],[504,2],[505,2]]);
+      });
+      await t.test("frozen cart, owner-only changes, weighted delivery and repayment protection",async()=>{
+        const clear=await shopping(a,{kind:"clear",version:(await shopping(a)).version});
+        const prefs={awayUntil:0,guestUntil:0,guests:0,exclude:[],vegan:false,halal:false,rates:{1:50}};
+        await shopping(other,{kind:"usage",version:clear.version,preferences:prefs});
+        const added=await shopping(other,{...add,quantity:2,shared:true,limits:{cap:250,rule:"lactose-free"}});
+        const line=added.basket.lines[0].id;
+        assert.deepEqual(split(added.basket).shares.map(x=>x.cents),[160,80,160]);
+        await assert.rejects(shopping(a,{kind:"terms",version:added.version,line,cap:300,rule:"any"}),/owner/);
+        const later=await shopping(a,{kind:"deadline",version:added.version,minutes:60});
+        await assert.rejects(shopping(a,{kind:"review",version:later.version}),/deadline/);
+        const frozen=await shopping(a,{kind:"deadline",version:later.version,minutes:0});
+        const version=frozen.version;
+        await assert.rejects(shopping(a,add),/frozen/);
+        await assert.rejects(addRecipeProducts(a,[{id:1,price_cents:200}]),/frozen/);
+        await assert.rejects(shopping(other,{kind:"edit",version,line,quantity:5}),/frozen/);
+        await assert.rejects(shopping(a,{kind:"quote",line,version,name:"Regular",unit:200}),/lactose/);
+        const n=pushes.length;
+        const pending=await shopping(a,{kind:"quote",line,version,name:"Lactose-free milk",unit:300});
+        await shopping(other);
+        assert.deepEqual(pushes.slice(n).map(p=>p.to),["device-2"]);
+        assert.ok(pending.basket.lines[0].pending);
+        const decision={kind:"decision",line,version:pending.version,accept:true} as const;
+        await assert.rejects(shopping(a,decision),/owner/);
+        await assert.rejects(shopping(a,{kind:"review",version:pending.version}),/approve/);
+        const accepted=await shopping(other,decision);
+        await assert.rejects(shopping(other,decision),/changed/);
+        const placed=await shopping(a,await approval(accepted.version));
+        const order=placed.orders[0].id;
+        await assert.rejects(shopping(a,{kind:"paid",order,fee:0,totals:[601]}),/limit/);
+        const paid=await shopping(a,{kind:"paid",order,fee:0,totals:[620],reportExcess:true});
+        assert.equal(paid.orders[0].basket.lines[0].delivery?.charged,620);
+        assert.equal(paid.orders[0].basket.lines[0].actualCents,600);
+        const posted=await shopping(a,{kind:"confirm_split",order});
+        const d={kind:"delivery",order,revision:posted.orders[0].revision!,items:[{line,quantity:1,wrong:"",charged:620,refunded:0,filed:false}]} as const;
+        const delivery={...d,items:[...d.items]};
+        await assert.rejects(shopping(other,delivery),/payer/);
+        const result=await shopping(a,delivery);
+        assert.equal(result.orders[0].basket.lines[0].actualCents,300);
+        assert.deepEqual((await db.query("SELECT cents FROM nomi_expense_shares WHERE order_id=$1 ORDER BY member_id",[order])).rows.map(s=>s.cents),[120,60,120]);
+        await assert.rejects(shopping(a,delivery),/changed/);
+        await shopping(a,{kind:"receive",order,member:2});
+        const latest=(await shopping(a)).orders[0];
+        await assert.rejects(shopping(a,{...delivery,revision:latest.revision!,items:[{...d.items[0],wrong:"cream"}]}),/settled/);
+        const fresh=await shopping(other,add);
+        await db.query("UPDATE products SET price_cents=400 WHERE id=1");
+        const jump=await shopping(a);
+        assert.equal(jump.basket.lines[0].pending,true);
+        const locked=await shopping(a,{kind:"deadline",minutes:0,version:jump.version});
+        const removed=await shopping(other,{kind:"decision",version:locked.version,line:fresh.basket.lines[0].id,accept:false});
+        assert.equal(removed.basket.lines.length,0);
+        assert.equal(removed.basket.deadline,undefined);
+        assert.equal((await shopping(a,{...add,unit:400})).basket.lines.length,1);
       });
     } finally {
       await db.query("ROLLBACK");
@@ -2194,4 +2250,33 @@ test("equal sharing covers the current cart without inventing exceptions", () =>
       exceptions: [],
     });
   }
+});
+
+import {usageWeight, discrepancy} from "../src/services/expense.service";
+import {consentRequest} from "../src/services/shopping-intent";
+test("chat caps do not mix quantity with unit limits",()=>{
+ assert.deepEqual(consentRequest("Nomi add 2 milk any brand under $4"),{text:"add 2 milk",terms:{cap:399,rule:"any"}});
+ assert.equal(consentRequest("add bread skip if out")?.terms.rule,"skip");
+ assert.equal(consentRequest("Add 2 milk only lactose-free up to $4.50")?.terms.cap,450);
+});
+test("diet, absence, guest windows and weighted rounding",()=>{
+ const rules={vegan:true,halal:true,awayUntil:100,guests:1,guestUntil:200,rates:{1:50},exclude:["coffee","peanut"]};
+ const l={...b.lines[0],shared:true};
+ for(const name of ["Coffee","Peanut oil","Beef","Milk","Apples"])assert.equal(usageWeight({...l,name},rules,50),0,name);
+ assert.equal(usageWeight({...l,name:"Rice"},rules,50),100);
+ assert.equal(usageWeight({...l,name:"Rice"},rules,201),50);
+ assert.equal(usageWeight({...l,name:"Chicken"},{...rules,vegan:false},201),0);
+ for(let i=1;i<=500;i++){
+ const result=split({...b,lines:[{...l,quantity:1,unit:i,weights:{1:0,2:i,3:50}}]},3);
+ assert.equal(result.shares[0].cents,0);
+ assert.equal(result.shares.reduce((s,m)=>s+m.cents,0),i+3);
+ }
+});
+test("wrong replacements, partial credits and missing items are not double-counted",()=>{
+ const line={...b.lines[0],unit:250,quantity:2};
+ const d={quantity:1,charged:550,wrong:"",refunded:100,filed:false};
+ assert.deepEqual(discrepancy(line,d),{planned:500,delta:50,claim:200,net:250});
+ assert.equal(discrepancy(line,{...d,wrong:"Other"}).net,0);
+ assert.equal(discrepancy(line,{...d,refunded:300}).claim,0);
+ assert.equal(discrepancy(line,{...d,quantity:0,refunded:550}).claim,0);
 });

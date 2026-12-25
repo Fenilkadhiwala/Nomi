@@ -1,16 +1,10 @@
+import { shopping } from "./order.service";
+import type { Line } from "./expense.service";
 import { pool } from "../lib/db/pool";
 
 import type { AgentContext } from "../types/agentContext";
 
-import {
-  addToCart as addToCartRepository,
-  adjustCartItemQuantity,
-  displayCartRepository,
-  getActiveCartByGroup,
-  getOrCreateActiveCartByGroup,
-  removeCartItem,
-  updateCartItemQuantity,
-} from "../repositories/cart.repository";
+import { getActiveCartByGroup } from "../repositories/cart.repository";
 
 // ============================================
 // VERIFY GROUP ACCESS
@@ -62,16 +56,31 @@ export async function addToCart(
     throw new Error("Quantity must be between 1 and 999");
   }
 
-  const cart = await getOrCreateActiveCartByGroup(context.groupId);
-
-  const cartItem = await addToCartRepository(
-    cart.id,
-    productId,
+  const product = (
+    await pool.query("SELECT price_cents FROM public.products WHERE id=$1", [
+      productId,
+    ])
+  ).rows[0];
+  if (!product) throw Error("Product unavailable");
+  const { basket } = await shopping(context, {
+    kind: "add",
+    product: productId,
     quantity,
-    context.userId,
-  );
-
-  return cartItem;
+    unit: product.price_cents,
+  });
+  const line = basket.lines.find(
+    (l) => l.productId === productId && l.owner === context.userId,
+  )!;
+  return row(line, basket.cartId);
+}
+function row(l: Line, cart: number | null) {
+  return {
+    id: l.id,
+    cart_id: cart,
+    product_id: l.productId,
+    quantity: l.quantity,
+    added_by: l.owner,
+  };
 }
 
 // ============================================
@@ -94,7 +103,14 @@ export async function displayCart(context: AgentContext) {
     };
   }
 
-  const items = await displayCartRepository(cart.id);
+  const { basket } = await shopping(context);
+  const items = basket.lines.map((l) => ({
+    ...row(l, basket.cartId),
+    name: l.name,
+    price_cents: l.unit,
+    image_url: l.imageUrl,
+    pending: l.pending,
+  }));
 
   const subtotalCents = items.reduce(
     (total, item) => total + Number(item.price_cents) * Number(item.quantity),
@@ -108,7 +124,7 @@ export async function displayCart(context: AgentContext) {
 
   return {
     success: true,
-    cartId: cart.id,
+    cartId: basket.cartId,
     groupId: context.groupId,
     items,
     itemCount,
@@ -117,110 +133,46 @@ export async function displayCart(context: AgentContext) {
 }
 
 // ============================================
-// UPDATE EXACT QUANTITY
-// ============================================
-
-export async function updateCartQuantity(
-  context: AgentContext,
-  cartItemId: number,
+// All agent mutations must pass the same deadline and owner checks as the app.
+async function edit(
+  ctx: AgentContext,
+  id: number,
+  change: (q: number) => number,
+  remove = false,
+) {
+  const { basket, version } = await shopping(ctx);
+  const l = basket.lines.find((x) => x.id === id && x.owner === ctx.userId);
+  if (!l) throw Error("Cart item unavailable");
+  const quantity = change(l.quantity);
+  if (
+    !remove &&
+    (!Number.isInteger(quantity) || quantity < 1 || quantity > 999)
+  )
+    throw Error("Invalid quantity");
+  await shopping(ctx, { kind: "edit", version, line: id, quantity });
+  return {
+    success: true,
+    message: remove ? "Item removed from cart" : "Cart quantity updated",
+    cartItem: row(
+      { ...l, quantity: remove ? l.quantity : quantity },
+      basket.cartId,
+    ),
+  };
+}
+export function updateCartQuantity(
+  ctx: AgentContext,
+  id: number,
   quantity: number,
 ) {
-  await verifyGroupAccess(context);
-
-  if (!Number.isSafeInteger(quantity) || quantity <= 0 || quantity > 999) {
-    throw new Error("Quantity must be between 1 and 999");
-  }
-
-  const cart = await getActiveCartByGroup(context.groupId);
-
-  if (!cart) {
-    throw new Error("The group cart is empty");
-  }
-
-  const updatedItem = await updateCartItemQuantity(
-    cart.id,
-    cartItemId,
-    quantity,
-    context.userId,
-  );
-
-  if (!updatedItem) {
-    throw new Error("Cart item not found in this group");
-  }
-
-  return {
-    success: true,
-    message: "Cart quantity updated successfully",
-    cartItem: updatedItem,
-  };
+  return edit(ctx, id, () => quantity);
 }
-
-// ============================================
-// ADJUST QUANTITY
-// ============================================
-
-export async function adjustCartQuantity(
-  context: AgentContext,
-  cartItemId: number,
-  quantityChange: number,
+export function adjustCartQuantity(
+  ctx: AgentContext,
+  id: number,
+  delta: number,
 ) {
-  await verifyGroupAccess(context);
-
-  if (!Number.isSafeInteger(quantityChange) || quantityChange === 0) {
-    throw new Error("Quantity change must be a non-zero integer");
-  }
-
-  const cart = await getActiveCartByGroup(context.groupId);
-
-  if (!cart) {
-    throw new Error("The group cart is empty");
-  }
-
-  const updatedItem = await adjustCartItemQuantity(
-    cart.id,
-    cartItemId,
-    quantityChange,
-    context.userId,
-  );
-
-  if (!updatedItem) {
-    throw new Error(
-      "Cart item not found or resulting quantity would be zero or negative",
-    );
-  }
-
-  return {
-    success: true,
-    message: "Cart quantity adjusted successfully",
-    cartItem: updatedItem,
-  };
+  return edit(ctx, id, (q) => q + delta);
 }
-
-// ============================================
-// REMOVE FROM CART
-// ============================================
-
-export async function removeFromCart(
-  context: AgentContext,
-  cartItemId: number,
-) {
-  await verifyGroupAccess(context);
-
-  const cart = await getActiveCartByGroup(context.groupId);
-
-  if (!cart) {
-    throw new Error("The group cart is empty");
-  }
-
-  const deletedItem = await removeCartItem(cart.id, cartItemId, context.userId);
-
-  if (!deletedItem) {
-    throw new Error("Cart item not found in this group");
-  }
-
-  return {
-    success: true,
-    message: "Item removed from cart successfully",
-    deletedItem,
-  };
+export function removeFromCart(ctx: AgentContext, id: number) {
+  return edit(ctx, id, () => 0, true);
 }

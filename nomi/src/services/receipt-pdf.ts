@@ -1,4 +1,4 @@
-import { split, usd, type Receipt } from "./expense.service";
+import { discrepancy, split, usd, type Receipt } from "./expense.service";
 
 const clean = (value: unknown) =>
   String(value ?? "")
@@ -39,7 +39,23 @@ export function receiptPdf(order: Receipt, groupName: string) {
       const amount = line.actualCents ?? line.unit * line.quantity;
       return [
         line.name.slice(0, 45),
-        row(`${line.quantity} x ${money(line.unit)}`, money(amount)),
+        row(
+          `${line.delivery?.quantity ?? line.quantity} x ${money(line.unit)}`,
+          money(amount),
+        ),
+        ...(line.delivery
+          ? [
+              row("Charged", money(line.delivery.charged)),
+              row("Refund received", money(line.delivery.refunded)),
+              row(
+                "Claim outstanding",
+                money(discrepancy(line, line.delivery).claim),
+              ),
+              ...(line.delivery.wrong
+                ? ["Wrong item: " + line.delivery.wrong.slice(0, 30)]
+                : []),
+            ]
+          : []),
       ];
     }),
     "---------------------------------------------",
@@ -49,9 +65,9 @@ export function receiptPdf(order: Receipt, groupName: string) {
     "---------------------------------------------",
     `Payer: ${payer ?? "Group member"}`,
     "EXPENSE SPLIT",
-    ...shares.filter((share) => share.cents > 0).map((share) =>
-      row(share.name.slice(0, 31), money(share.cents)),
-    ),
+    ...shares
+      .filter((share) => share.cents > 0)
+      .map((share) => row(share.name.slice(0, 31), money(share.cents))),
     "---------------------------------------------",
     order.expensePosted ? "Split recorded in Nomi Expenses" : "Estimated split",
     "Thank you for shopping together with Nomi",

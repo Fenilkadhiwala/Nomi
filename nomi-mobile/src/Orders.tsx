@@ -1,3 +1,4 @@
+import { DeliveryPanel } from "./Planning";
 import { useState } from "react";
 import {
   View,
@@ -32,6 +33,7 @@ import { BasketPreview, type Controls } from "./Shopping";
 import type { Tab, Action, Method } from "./models";
 import {
   outstanding,
+  recordCharge,
   usd,
   split,
   type Receipt,
@@ -297,12 +299,13 @@ export function Order({
     editing && valid
       ? {
           ...o.basket,
-          lines: o.basket.lines.map((l, i) => ({
-            ...l,
-            actualCents: totals[i],
-          })),
+          lines: o.basket.lines.map((l, i) => recordCharge(l, totals[i])),
         }
       : o.basket;
+  const excess =
+    editing && valid
+      ? sum - preview.lines.reduce((n, l) => n + (l.actualCents ?? 0), 0)
+      : 0;
   const total = split(o.basket, o.fee).total,
     order = o.id,
     due = outstanding(o);
@@ -399,6 +402,12 @@ export function Order({
           )}
           {editing && (
             <>
+              {!!excess && (
+                <T color={c.red}>
+                  {usd(excess)} over the limit. Only record this if already
+                  charged. Claim it from the store.
+                </T>
+              )}
               <Btn
                 disabled={!valid || busy}
                 onPress={() =>
@@ -409,9 +418,19 @@ export function Order({
                       usd(sum + fee) +
                       " for order #" +
                       order +
-                      ". You can decide whether to add it to Expenses afterward.",
+                      (excess
+                        ? ". " +
+                          usd(excess) +
+                          " exceeds agreed limits and will be listed for refund, excluded from the split."
+                        : ". You can decide whether to add it to Expenses afterward."),
                     label: "Confirm payment",
-                    action: { kind: "paid", order, totals, fee },
+                    action: {
+                      kind: "paid",
+                      order,
+                      totals,
+                      fee,
+                      reportExcess: excess ? true : undefined,
+                    },
                   })
                 }
               >
@@ -440,6 +459,9 @@ export function Order({
             <Btn disabled={busy} onPress={() => run({ kind: "stripe", order })}>
               Resume Stripe test payment
             </Btn>
+          )}
+          {o.status === "paid" && !test && o.revision && (
+            <DeliveryPanel key={o.revision} o={o} shop={shop} />
           )}
           {o.status === "paid" &&
             !test &&

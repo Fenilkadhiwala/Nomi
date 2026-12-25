@@ -1,5 +1,12 @@
 import type { BuddyConfig } from "./shared/buddy-config";
-import type { Basket, Receipt, Member } from "./shared/expense.service";
+import type {
+  Basket,
+  Receipt,
+  Member,
+  Usage,
+  Consent,
+  Delivery,
+} from "./shared/expense.service";
 export type User = { id: number; name: string; email: string };
 export type Profile = {
   user: User;
@@ -42,6 +49,7 @@ export type Review = {
   token: string;
 };
 export type Shop = {
+  preferences?: Usage;
   basket: Basket;
   orders: Receipt[];
   version: string;
@@ -50,6 +58,30 @@ export type Shop = {
   stripeEnabled: boolean;
 };
 export type Action =
+  | { kind: "unavailable"; version: string; line: number }
+  | {
+      kind: "terms";
+      version: string;
+      line: number;
+      rule: Consent["rule"];
+      cap: number;
+    }
+  | {
+      kind: "quote";
+      version: string;
+      line: number;
+      name?: string;
+      unit: number;
+    }
+  | { kind: "decision"; version: string; line: number; accept: boolean }
+  | { kind: "deadline"; version: string; minutes: number }
+  | { kind: "usage"; version: string; preferences: Usage }
+  | {
+      kind: "delivery";
+      order: number;
+      revision: string;
+      items: (Delivery & { line: number })[];
+    }
   | { kind: "view" }
   | {
       kind: "add";
@@ -74,7 +106,13 @@ export type Action =
       method: Method;
       address?: string;
     }
-  | { kind: "paid"; order: number; totals: number[]; fee: number }
+  | {
+      kind: "paid";
+      reportExcess?: true;
+      order: number;
+      totals: number[];
+      fee: number;
+    }
   | { kind: "cancel" | "confirm_split" | "stripe"; order: number }
   | { kind: "receive" | "decline"; order: number; member: number }
   | { kind: "report"; order: number; payee: string; cents: number };

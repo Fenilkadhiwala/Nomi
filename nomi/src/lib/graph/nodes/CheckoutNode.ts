@@ -10,7 +10,7 @@ import {
   type ShoppingState,
 } from "@/src/services/order.service";
 import type { Receipt } from "@/src/services/expense.service";
-import { split, usd } from "@/src/services/expense.service";
+import { blocked,split, usd } from "@/src/services/expense.service";
 import {
   cartShares,
   orderShares,
@@ -201,6 +201,7 @@ export async function checkoutNode(state: State): Promise<Partial<State>> {
       if (order && cmd.kind === "split_view") return orderSummary(order);
     }
     const source = order?.basket ?? view.basket;
+    if(cmd.kind==="split_view" && blocked(view.basket))return clarify("No eligible members for an item. Check usage in Cart.");
     if (cmd.kind === "split_view")
       return view.basket.lines.length
         ? summary(cartShares(view.basket, undefined, true))

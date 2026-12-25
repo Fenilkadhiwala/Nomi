@@ -14,7 +14,7 @@ if (Platform.OS !== "web") {
 export function useChatPush(
   userId: number,
   ready: boolean,
-  select: (id: number, tab: "Chat" | "Expenses") => void,
+  select: (id: number, tab: "Chat" | "Expenses" | "Cart") => void,
 ) {
   const navigate = useRef(select);
   useEffect(() => {

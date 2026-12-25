@@ -228,6 +228,31 @@ function groceryParts(part: string): string[] {
   return result.length > 1 ? result : [part];
 }
 
+// Read trailing limits separately from quantities and product pack sizes.
+// A single limit applies to each requested unit, never to the basket.
+export function consentRequest(message:string) {
+ let text=commandText(message);
+ if(!/^add /.test(text))return;
+ let rule:"ask"|"skip"|"any"|"lactose-free"="ask";
+ let cap:number|undefined;
+ let changed=false;
+ for(let i=0;i<3;i++){
+   const price=text.match(/(?:,? )(under|below|max(?:imum)?(?: price)?|up to|at most)\s*\$?(\d{1,6})(?:\.(\d{1,2}))?(?: each)?$/);
+   if(price){
+     const n=Number(price[2])*100+Number((price[3]??"").padEnd(2,"0"));
+     cap=n-Number(/under|below/.test(price[1]));
+     text=text.slice(0,price.index).trim();
+   }else{
+     const policy=text.match(/(?:,? )(any brand|only lactose[ -]free|skip if (?:out(?: of stock)?|unavailable)|no substitutions|ask (?:me )?first)$/);
+     if(!policy)break;
+     rule=policy[1].startsWith("any")?"any":policy[1].startsWith("only")?"lactose-free":/skip|no sub/.test(policy[1])?"skip":"ask";
+     text=text.slice(0,policy.index).trim();
+   }
+   changed=true;
+ }
+ if(changed)return {text,terms:{rule,cap}};
+}
+
 export function freshAdd(message: string) {
   const text = commandText(message);
   return (

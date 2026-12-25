@@ -22,6 +22,7 @@ export type PendingProduct = {
 };
 
 export type PendingProductGroup = {
+  limits?:{rule:"ask"|"skip"|"any"|"lactose-free";cap?:number};
   selectedProductId?: number;
   shared?: boolean;
   memberIds?: number[];

@@ -1,3 +1,4 @@
+import { ItemPlan, PlanPanel } from "./Planning";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   View,
@@ -21,7 +22,13 @@ import { api, illustration } from "./api";
 import { canChoose } from "./logic";
 import { useRefresh } from "./hooks";
 import type { Action, Shop, Tab } from "./models";
-import { usd, split, type Basket } from "./shared/expense.service";
+import {
+  usd,
+  split,
+  lineWeight,
+  blocked,
+  type Basket,
+} from "./shared/expense.service";
 import type { PendingProduct, PendingProductGroup } from "./shared/types";
 import {
   s,
@@ -270,6 +277,14 @@ export function Choices({
           )
         )}
       </View>
+      {choice.limits && (
+        <Hint>
+          {choice.limits.rule} ·{" "}
+          {choice.limits.cap === undefined
+            ? "Limit at listed price"
+            : "Maximum " + usd(choice.limits.cap) + " each"}
+        </Hint>
+      )}
       {choice.products
         .filter((p) => !chosen || chosen === p.id)
         .map((p) => (
@@ -341,20 +356,14 @@ export function BasketPreview({
               {l.name}
             </T>
             <Hint>
-              {l.quantity} × {usd(l.unit)}
+              {l.delivery?.quantity ?? l.quantity} × {usd(l.unit)}
             </Hint>
             {review && (
               <T size={12} color={c.blue}>
-                {l.shared && !l.memberIds
-                  ? "Everyone"
-                  : basket.members
-                      .filter((m) =>
-                        l.shared
-                          ? l.memberIds?.includes(m.id)
-                          : l.owner === m.id,
-                      )
-                      .map((m) => m.name)
-                      .join(", ")}
+                {basket.members
+                  .filter((m) => lineWeight(l, m.id) > 0)
+                  .map((m) => m.name)
+                  .join(", ")}
               </T>
             )}
           </View>
@@ -445,6 +454,7 @@ export function Cart({ shop, go }: { shop: Controls; go: (t: Tab) => void }) {
   const { state, busy, refresh, run, user } = shop;
   if (!state) return <ActivityIndicator color={c.blue} />;
   const { basket, version } = state;
+  const frozen = !!basket.deadline && basket.deadline.cutoff <= Date.now();
   const total = basket.lines.reduce((a, l) => a + l.unit * l.quantity, 0);
   return (
     <View style={s.fill}>
@@ -464,6 +474,7 @@ export function Cart({ shop, go }: { shop: Controls; go: (t: Tab) => void }) {
             color={c.blue}
           />
         </View>
+        <PlanPanel shop={shop} />
         {!basket.lines.length ? (
           <>
             <Empty
@@ -497,7 +508,9 @@ export function Cart({ shop, go }: { shop: Controls; go: (t: Tab) => void }) {
                     <Counter
                       name={l.name}
                       value={l.quantity}
-                      disabled={busy}
+                      disabled={
+                        busy || frozen || l.owner !== user || !!l.consent?.quote
+                      }
                       onChange={edit}
                     />
                     {(l.owner === user ||
@@ -507,18 +520,19 @@ export function Cart({ shop, go }: { shop: Controls; go: (t: Tab) => void }) {
                         label={"Remove " + l.name}
                         icon={Trash2}
                         color={c.red}
-                        disabled={busy}
+                        disabled={busy || frozen}
                         onPress={() => edit(0)}
                       />
                     )}
                   </View>
+                  {l.consent && <ItemPlan key={version} shop={shop} line={l} />}
                 </View>
               );
             })}
             <Btn
               tone="danger"
               small
-              disabled={busy}
+              disabled={busy || frozen}
               onPress={() => open("clear")}
             >
               Clear cart
@@ -547,6 +561,7 @@ export function Cart({ shop, go }: { shop: Controls; go: (t: Tab) => void }) {
           <Btn
             busy={busy}
             icon={ArrowRight}
+            disabled={blocked(basket) || basket.lines.some((l) => l.pending)}
             onPress={async () => {
               if (state.review || (await run({ kind: "review", version })))
                 go("Chat");

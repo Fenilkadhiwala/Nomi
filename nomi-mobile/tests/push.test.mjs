@@ -22,3 +22,9 @@ test("notification taps respect the account and route old chat and new expense p
   assert.equal(pushDestination({ ...data, groupId: 0 }, 7), undefined);
   assert.equal(pushDestination(null, 7), undefined);
 });
+
+test("a price exception opens Cart for the addressed account only", () => {
+  const data = { type: "decision", groupId: 5, userId: 3 };
+  assert.deepEqual(pushDestination(data, 3), { groupId: 5, tab: "Cart" });
+  assert.equal(pushDestination(data, 7), undefined);
+});
