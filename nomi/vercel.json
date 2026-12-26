@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
-  "buildCommand": "yarn build --webpack",
+  "buildCommand": "yarn build --webpack && node scripts/prepare-recovery.mjs",
   "regions": ["iad1"],
   "redirects": [
     {

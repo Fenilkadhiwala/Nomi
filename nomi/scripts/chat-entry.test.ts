@@ -1,3 +1,6 @@
+import { conversationContextStorage } from "../src/lib/memory/conversationContext";
+import type { State } from "../src/lib/graph/state";
+import { cartTools, resumeEdit } from "../src/lib/graph/nodes/CartEditNode";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { builder } from "../src/lib/graph/builder";
@@ -8,6 +11,10 @@ import { llm } from "../src/lib/langchain/chat";
 // Exercise POST, NDJSON, authenticated chat service, reply lookup and the real
 // graph. Replace network services and framework request storage at the boundary.
 test("mobile chat continues a recipe and resolves a full shared list reply", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => {
+    throw Error("Network disabled in chat test");
+  });
+  t.mock.method(llm, "invoke", async () => ({ content: "" }));
   const graph = builder.compile({ checkpointer: new MemorySaver() });
   const rows: any[] = [];
   const searches: string[] = [];
@@ -40,9 +47,12 @@ test("mobile chat continues a recipe and resolves a full shared list reply", asy
       },
       currentMessageId,
       userMemories: [],
-      conversationHistory: rows
-        .slice(0, -1)
-        .map((r) => ({ ...r, recipeOffer: r.metadata.recipeOffer })),
+      conversationHistory: rows.slice(0, -1).map((r) => ({
+        ...r,
+        senderId: "7",
+        replyToId: r.metadata.reply_to_message_id,
+        recipeOffer: r.metadata.recipeOffer,
+      })),
     }),
   });
   const { POST } = require("../src/app/api/get-ai-response/route");
@@ -175,10 +185,62 @@ test("mobile chat continues a recipe and resolves a full shared list reply", asy
       ["milk", true, undefined],
     ],
   );
+  const lines = ["Fresh Slicing Tomatoes", "Cherry Tomatoes", "Whole Milk"].map(
+    (name, id) => ({ name, id: id + 1, quantity: 1, owner: 7, shared: true }),
+  );
+  let version = 1;
+  const edits: number[][] = [];
+  t.mock.method(cartTools, "shopping", async (ctx: any, action?: any) => {
+    assert.equal(ctx.groupId, 4);
+    assert.equal(ctx.userId, 7);
+    if (action) {
+      assert.equal(action.kind, "edit");
+      assert.equal(action.version, String(version++));
+      lines[action.line - 1].quantity = action.quantity;
+      edits.push([action.line, action.quantity]);
+    }
+    return { basket: { lines }, version: String(version) };
+  });
+  await send("make slicing tomatoes 3x");
+  assert.deepEqual(edits, [[1, 3]]);
+  await send("Perfect");
+  await send("actually make it 2");
+  assert.deepEqual(edits.at(-1), [1, 2]);
+  await send("make tomatoes 5x");
+  assert.equal(edits.length, 2);
+  await send("the second one");
+  assert.deepEqual(edits.at(-1), [2, 5]);
+  await send("make slicng tomatoes 4");
+  assert.equal(edits.length, 3);
+  await send("yes please");
+  assert.deepEqual(edits.at(-1), [1, 4]);
+  await send("yes please");
+  assert.equal(edits.length, 4);
+  const proposal = await send("make whol milk 6");
+  version++;
+  await send("yes please", String(proposal.id));
+  assert.equal(edits.length, 4);
+  await send(
+    "set that to 2",
+    String(rows.find((r) => r.content === "make slicing tomatoes 3x").id),
+  );
+  assert.deepEqual(edits.at(-1), [1, 2]);
+  assert.equal(edits.length, 5);
+  await send("make tomatoes 7x");
+  await send("cherry");
+  assert.deepEqual(edits.at(-1), [2, 7]);
+  const pending = await send("set whol milk to 3");
+  await send("Perfect");
+  await send("yes please", String(pending.id));
+  assert.deepEqual(edits.at(-1), [3, 3]);
+  await send("make whol milk 8");
+  await send("no thanks");
+  await send("yes please");
+  assert.equal(edits.length, 7);
 });
 
 test(
-  "reset codes expire, are single-use and revoke sessions",
+  "reset links expire, are single-use and revoke sessions",
   { skip: !process.env.NOMI_TEST_DATABASE_URL },
   async (t) => {
     const { Pool } = await import("pg");
@@ -200,12 +262,19 @@ test(
     const { readFileSync } = await import("node:fs");
     await query(readFileSync("scripts/migrations/password-reset.sql", "utf8"));
     t.mock.method(pool, "query", query);
-    const prev = process.env.JWT_SECRET;
-    process.env.JWT_SECRET = "test-secret";
-    t.after(() => {
-      if (prev === undefined) delete process.env.JWT_SECRET;
-      else process.env.JWT_SECRET = prev;
-    });
+    for (const key of [
+      "SMTP_HOST",
+      "SMTP_USER",
+      "SMTP_PASSWORD",
+      "SMTP_FROM",
+    ]) {
+      const prior = process.env[key];
+      process.env[key] = "mock";
+      t.after(() => {
+        if (prior === undefined) delete process.env[key];
+        else process.env[key] = prior;
+      });
+    }
     let work: () => Promise<void>;
     let code = "";
     const stub = (name: string, exports: object) => {
@@ -229,16 +298,18 @@ test(
     });
     stub("../src/lib/auth/auth", { hashPassword: async () => "changed" });
     stub("../src/lib/email/mailer", {
-      sendResetCode: async (_: string, value: string) => {
+      sendResetLink: async (_: string, value: string) => {
         code = value;
       },
     });
     const { POST } = require("../src/app/api/password-reset/route");
     const send = (email = "alex@example.org", value?: string) =>
       POST({
+        headers: new Headers(),
         json: async () => ({
-          email,
-          ...(value ? { code: value, password: "abcdefgh" } : {}),
+          ...(value
+            ? { token: value, password: "a-long-new-password" }
+            : { email }),
         }),
       });
     assert.equal((await send("missing@example.org")).status, 200);
@@ -246,7 +317,17 @@ test(
     assert.equal(code, "");
     await send();
     await work!();
-    assert.match(code, /^\d{8}$/);
+    assert.match(code, /^[A-Za-z0-9_-]{43}$/);
+    const old = code;
+    assert.notEqual(
+      (await query("SELECT digest FROM public.nomi_password_resets")).rows[0]
+        .digest,
+      code,
+    );
+    await send();
+    await work!();
+    assert.notEqual(code, old);
+    assert.equal((await send(undefined, old)).status, 400);
     assert.equal((await send(undefined, "00000000")).status, 400);
     await query("UPDATE public.nomi_password_resets SET expires_at=now()");
     assert.equal((await send(undefined, code)).status, 400);
@@ -268,3 +349,35 @@ test(
     );
   },
 );
+
+test("cart confirmations require the same member, group, source turn and lifetime", () => {
+  const state = {
+    message: "yes please",
+    senderId: "7",
+    groupId: 4,
+    cartMemory: {
+      user: 7,
+      group: 4,
+      pending: true,
+      expires: Date.now() + 60000,
+      turn: 18,
+      version: "a",
+      targets: [{ id: 42, name: "Flour", quantity: 3 }],
+    },
+  } as State;
+  const resolve = (id: number, user: number, source: number) =>
+    conversationContextStorage.run(
+      {
+        group: { id },
+        currentUser: { id: user },
+        conversationHistory: [{ role: "assistant", replyToId: source }],
+      } as import("../src/lib/memory/types").ConversationContext,
+      () => resumeEdit(state),
+    );
+  assert.deepEqual(resolve(4, 7, 18), { index: 0 });
+  assert.equal(resolve(5, 7, 18), null);
+  assert.equal(resolve(4, 8, 18), null);
+  assert.equal(resolve(4, 7, 19), null);
+  state.cartMemory!.expires = 0;
+  assert.equal(resolve(4, 7, 18), null);
+});

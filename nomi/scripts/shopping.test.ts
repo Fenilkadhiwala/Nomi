@@ -1132,6 +1132,9 @@ test(
         // This isolated schema only needs deterministic ordering for equally exact matches.
         await db.query(`
           ALTER TABLE products ADD COLUMN category text, ADD COLUMN search_text text;
+          CREATE FUNCTION fake_match(text,text) RETURNS boolean LANGUAGE sql AS 'SELECT $1=$2';
+          CREATE OPERATOR %> (FUNCTION = fake_match, LEFTARG = text, RIGHTARG = text);
+          CREATE OPERATOR % (FUNCTION = fake_match, LEFTARG = text, RIGHTARG = text);
           CREATE FUNCTION similarity(text,text) RETURNS real LANGUAGE sql AS 'SELECT CASE WHEN $1=$2 THEN 1 ELSE 0 END::real';
           CREATE FUNCTION word_similarity(text,text) RETURNS real LANGUAGE sql AS 'SELECT 0::real';
           INSERT INTO products(id,name,price_cents) VALUES

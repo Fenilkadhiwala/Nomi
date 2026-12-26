@@ -6,14 +6,29 @@ const transporter = nodemailer.createTransport({
   host: process.env.SMTP_HOST,
   port: Number(process.env.SMTP_PORT || 587),
   secure: process.env.SMTP_SECURE === "true",
+  requireTLS: true,
+  connectionTimeout: 10000,
+  greetingTimeout: 10000,
+  socketTimeout: 15000,
   auth: {
     user: process.env.SMTP_USER,
     pass: process.env.SMTP_PASSWORD,
   },
 });
 
-export async function sendResetCode(to:string,code:string){
-  await transporter.sendMail({from:process.env.SMTP_FROM,to,subject:"Reset your Nomi password",text:"Enter "+code+" in Nomi to reset your password. This code expires in 15 minutes. Never share it. If you didn't request it, ignore this email."});
+export async function sendResetLink(to: string, token: string) {
+  const link = "https://shopwithnomi.com/reset-password#" + token;
+  const result = await transporter.sendMail({
+    from: process.env.SMTP_FROM, to, subject: "Reset your Nomi password",
+    text: `Open this link on your iPhone to choose a new password in Nomi. It expires in 15 minutes and works only once.\n\n${link}\n\nNever forward this link. If you didn't request a reset, ignore this email.`,
+    html: `<div style="font:16px/1.6 Arial;color:#173f31;max-width:480px;margin:auto;padding:24px">
+      <h2>Reset your Nomi password</h2>
+      <p>Open this email on your iPhone to choose a new password in Nomi.</p>
+      <p><a href="${link}" style="display:inline-block;padding:12px 24px;background:#12694b;color:white;border-radius:24px;text-decoration:none">Reset password</a></p>
+      <p>This link works once and expires in 15 minutes. Never share or forward it.</p>
+      <p>If you didn’t request this, ignore this email. Your password hasn’t changed.</p></div>`,
+  });
+  if (!result.accepted.length) throw Error("Reset mail not accepted");
 }
 
 interface InvitedGroup {

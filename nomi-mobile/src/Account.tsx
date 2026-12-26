@@ -20,16 +20,21 @@ import type { Buddy } from "./models";
 
 export function Auth({
   next,
+  recovery,
+  closeRecovery,
   invited,
 }: {
   next: () => void;
+  recovery?: string;
+  closeRecovery?: (changed: boolean) => Promise<void>;
   invited: boolean;
 }) {
   const { c, s } = useTheme();
 
   const [join, setJoin] = useState(false),
-    [reset, setReset] = useState<"request" | "verify" | "done">(),
-    [code, setCode] = useState(""),
+    [reset, setReset] = useState<"request" | "verify" | "sent" | "done" | undefined>(
+      recovery ? "verify" : undefined,
+    ),
     [email, setEmail] = useState(""),
     [password, setPassword] = useState(""),
     [name, setName] = useState(""),
@@ -39,26 +44,27 @@ export function Auth({
     [error, setError] = useState("");
   async function submit() {
     if (busy) return;
+    if (reset === "done") return closeRecovery?.(true);
     if (reset === "request" || reset === "verify") {
-      if (!email.trim()) return setError("Enter your email address.");
+      if (reset === "request" && !email.trim())
+        return setError("Enter your email address.");
       if (
         reset === "verify" &&
-        (password.length < 8 || password !== again || !/^\d{8}$/.test(code))
+        (password.length < 12 || password.length > 128 || password !== again)
       )
-        return setError(
-          "Enter the eight-digit code and matching passwords of at least eight characters.",
-        );
+        return setError("Enter matching passwords of 12 to 128 characters.");
       setBusy(true);
       setError("");
       try {
-        await api("password-reset", {
-          email: email.trim(),
-          ...(reset === "verify" ? { code, password } : {}),
-        });
-        setReset(reset === "request" ? "verify" : "done");
+        await api(
+          "password-reset",
+          reset === "verify"
+            ? { token: recovery, password }
+            : { email: email.trim() },
+        );
+        setReset(reset === "request" ? "sent" : "done");
         setPassword("");
         setAgain("");
-        setCode("");
       } catch (e) {
         setError(errorText(e));
       } finally {
@@ -104,24 +110,30 @@ export function Auth({
           <T display size={29} style={{ textAlign: "center" }}>
             {reset === "request"
               ? "Forgot password?"
-              : reset === "verify"
-                ? "Reset password"
-                : join
-                  ? "Join Nomi"
-                  : "Welcome to Nomi"}
+              : reset === "sent"
+                ? "Check your email"
+                : reset === "done"
+                  ? "Password updated"
+                  : reset === "verify"
+                    ? "Reset password"
+                    : join
+                      ? "Join Nomi"
+                      : "Welcome to Nomi"}
           </T>
           <T color={c.sub} style={{ textAlign: "center" }}>
             {reset === "request"
-              ? "Enter your account email to request a code."
+              ? "Enter your email to get a secure sign-in recovery link."
               : reset === "verify"
-                ? "If the account exists, check your email for a code. It expires in 15 minutes."
-                : reset === "done"
-                  ? "Password updated. Sign in with your new password."
-                  : invited
-                    ? "Use the email your invitation was sent to."
-                    : join
-                      ? "One list for your whole household."
-                      : "Sign in to shop with your people."}
+                ? "Choose a new password of 12 to 128 characters."
+                : reset === "sent"
+                  ? "If this email belongs to a Nomi account, open the link on your iPhone within 15 minutes. Check your spam folder too."
+                  : reset === "done"
+                    ? "Password updated. Sign in with your new password."
+                    : invited
+                      ? "Use the email your invitation was sent to."
+                      : join
+                        ? "One list for your whole household."
+                        : "Sign in to shop with your people."}
           </T>
         </View>
         {join && (
@@ -132,26 +144,18 @@ export function Auth({
             onChangeText={setName}
           />
         )}
-        <Field
-          label="Email address"
-          autoComplete="email"
-          autoCapitalize="none"
-          keyboardType="email-address"
-          autoCorrect={false}
-          value={email}
-          onChangeText={setEmail}
-        />
-        {reset === "verify" && (
+        {(!reset || reset === "request") && (
           <Field
-            label="Email code"
-            keyboardType="number-pad"
-            autoComplete="one-time-code"
-            value={code}
-            onChangeText={setCode}
-            maxLength={8}
+            label="Email address"
+            autoComplete="email"
+            autoCapitalize="none"
+            keyboardType="email-address"
+            autoCorrect={false}
+            value={email}
+            onChangeText={setEmail}
           />
         )}
-        {reset !== "request" && (
+        {(!reset || reset === "verify") && (
           <Field
             label={reset === "verify" ? "New password" : "Password"}
             autoComplete={
@@ -160,7 +164,7 @@ export function Auth({
             secureTextEntry
             value={password}
             onChangeText={setPassword}
-            onSubmitEditing={join ? undefined : submit}
+            onSubmitEditing={join || reset === "verify" ? undefined : submit}
           />
         )}
         {(join || reset === "verify") && (
@@ -182,37 +186,40 @@ export function Auth({
           </>
         )}
         <ErrorText message={error} />
-        <Btn busy={busy} icon={ArrowRight} onPress={submit}>
-          {reset === "request"
-            ? "Send code"
-            : reset === "verify"
-              ? "Reset password"
-              : join
-                ? "Create account"
-                : "Sign in"}
-        </Btn>
-        {!join && (
+        {reset !== "sent" && (
+          <Btn busy={busy} icon={ArrowRight} onPress={submit}>
+            {reset === "request"
+              ? "Email me a reset link"
+              : reset === "done"
+                ? "Continue to sign in"
+                : reset === "verify"
+                  ? "Reset password"
+                  : join
+                    ? "Create account"
+                    : "Sign in"}
+          </Btn>
+        )}
+        {!join && reset !== "done" && (
           <Btn
             tone="plain"
             disabled={busy}
             onPress={() => {
-              setReset(
-                reset === "request" || reset === "verify"
-                  ? undefined
-                  : "request",
-              );
+              if (recovery) return closeRecovery?.(false);
+              setReset(reset ? undefined : "request");
               setError("");
-              setCode("");
+
               setAgain("");
               setPassword("");
             }}
           >
-            {reset === "request" || reset === "verify"
-              ? "Back to sign in"
-              : "Forgot password?"}
+            {recovery
+              ? "Cancel"
+              : reset
+                ? "Back to sign in"
+                : "Forgot password?"}
           </Btn>
         )}
-        {(!reset || reset === "done") && (
+        {!reset && (
           <Btn
             tone="plain"
             disabled={busy}

@@ -1,4 +1,4 @@
-import { cartEdit, cartEditNode } from "./nodes/CartEditNode";
+import { isEditConfirmation, resumeEdit, cartEdit, cartEditNode } from "./nodes/CartEditNode";
 import { replyNode } from "./nodes/ReplyNode";
 import { checkoutNode, splitSelection } from "./nodes/CheckoutNode";
 import { gratitudeNode, gratitudeTarget } from "./nodes/GratitudeNode";
@@ -40,6 +40,7 @@ export const builder = new StateGraph(GraphState)
   .addEdge("acknowledge", END)
   .addNode("new_turn", () => ({ splitChoice: null }))
   .addConditionalEdges(START, (s) =>
+    !s.repeat && !addressesHousemate(s.message) && resumeEdit(s) ? "cart_edit" :
     isAcknowledgement(s.message) ? "acknowledge" :
     !s.repeat && splitSelection(s) ? "resolve_split" : "new_turn",
   )
@@ -70,24 +71,26 @@ export const builder = new StateGraph(GraphState)
   .addConditionalEdges("catalog_term", (state) =>
     state.lastResponse ? "reply" : "classify_target",
   )
-  .addConditionalEdges("new_turn", ({ message, repeat }) => {
+  .addConditionalEdges("new_turn", ({ message, repeat, cartMemory }) => {
     if (repeat) return "command";
     if (gratitudeTarget(message)) return "gratitude";
     if (addressesHousemate(message)) return "classify_target";
     if (productLinks(message).length) return "links";
-    if (recipeTurn(message)) return "recipe";
-    // Natural grocery additions can contain words such as “common” and
-    // “for”, which the split parser also understands. Resolve additions first
-    // so they stay scoped to the new items instead of becoming cart edits.
-    if (freshAdd(message) && !cartEdit(message)) return "command";
-    if (consentRequest(message)) return "command";
-    if (checkoutCommand(message)) return "checkout";
     if (
       !clearCartRequest(message) &&
       !commonRemoval(message) &&
       cartEdit(message)
     )
       return "cart_edit";
+    if (recipeTurn(message)) return "recipe";
+    // A consumed or unrelated cart confirmation must never start another tool call.
+    if (cartMemory && isEditConfirmation(message)) return "acknowledge";
+    // Natural grocery additions can contain words such as “common” and
+    // “for”, which the split parser also understands. Resolve additions first
+    // so they stay scoped to the new items instead of becoming cart edits.
+    if (freshAdd(message) && !cartEdit(message)) return "command";
+    if (consentRequest(message)) return "command";
+    if (checkoutCommand(message)) return "checkout";
     if (groceryList(message)) return "catalog_term";
     if (clearCartRequest(message) || commonRemoval(message))
       return "command";

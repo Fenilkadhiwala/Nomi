@@ -23,6 +23,7 @@ export type GroupContext = {
 };
 
 export type ConversationMessage = {
+  replyToId?: number;
   recipeOffer?: import("../../types/types").ChatMessageMetadata["recipeOffer"];
   id: number;
   senderId: string;
@@ -41,6 +42,7 @@ export type ConversationContext = {
   currentUser: UserContext;
 
   currentQuote?: {
+    replyToId?: number;
     id: string;
     author: string;
     content: string;

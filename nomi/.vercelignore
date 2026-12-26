@@ -4,4 +4,5 @@
 data/*.sql
 data/*.csv
 scripts/reset-local-users.mjs
-scripts/migrations
+scripts/migrations/*
+!scripts/migrations/password-reset.sql

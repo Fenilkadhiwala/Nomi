@@ -53,6 +53,10 @@ export type QueuedItem = {
 };
 
 export const GraphState = Annotation.Root({
+  cartMemory: Annotation<{
+    user: number; group: number; version: string; turn: number; expires: number;
+    targets: {id: number; quantity: number; name: string}[]; pending: boolean;
+  } | null>(),
   recipeOffer: Annotation<import("../../types/types").ChatMessageMetadata["recipeOffer"] | null>(),
   clarification: Annotation<boolean>(),
   splitChoice: Annotation<{

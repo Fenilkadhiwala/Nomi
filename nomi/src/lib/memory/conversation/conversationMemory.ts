@@ -9,6 +9,7 @@ const MAX_HISTORY_CHARACTERS = 24000;
 const MAX_MESSAGE_CHARACTERS = 4000;
 
 interface ConversationRow {
+  reply_to_id?: string;
   recipe_offer: ConversationMessage["recipeOffer"] | null;
   id: number;
   sender_id: string;
@@ -43,6 +44,7 @@ export async function getConversationHistory({
     `
       SELECT
         m.id,
+        m.metadata->>'reply_to_message_id' AS reply_to_id,
         m.sender_id,
         m.role,
         m.content,
@@ -105,6 +107,7 @@ export async function getConversationHistory({
         : originalContent;
 
     const message: ConversationMessage = {
+      replyToId: Number(row.reply_to_id) || undefined,
       recipeOffer: row.role === "assistant" ? row.recipe_offer ?? undefined : undefined,
       id: row.id,
 

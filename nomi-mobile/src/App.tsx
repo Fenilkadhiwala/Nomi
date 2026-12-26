@@ -89,6 +89,7 @@ export default function App() {
 function NomiApp() {
   const { c, s, scheme } = useTheme();
 
+  const [recovery, setRecovery] = useState<string>();
   const [launch, showLaunch] = useState(true);
   useEffect(() => {
     const timer = setTimeout(() => showLaunch(false), 1700);
@@ -116,6 +117,11 @@ function NomiApp() {
   }, []);
   useEffect(() => {
     const link = ({ url }: { url: string }) => {
+      const reset =
+        /^https:\/\/shopwithnomi\.com\/reset-password#([A-Za-z0-9_-]{43})$/.exec(
+          url,
+        );
+      if (reset) return setRecovery(reset[1]);
       const token = inviteToken(url);
       if (token) incoming(token);
     };
@@ -156,6 +162,17 @@ function NomiApp() {
         >
           {launch ? (
             <Launch />
+          ) : recovery ? (
+            <Auth
+              key={recovery}
+              recovery={recovery}
+              closeRecovery={async (changed) => {
+                if (changed) await logout();
+                setRecovery(undefined);
+              }}
+              next={load}
+              invited={false}
+            />
           ) : error ? (
             <View style={s.page}>
               <ErrorText message={error} />

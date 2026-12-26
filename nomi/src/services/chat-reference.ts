@@ -52,6 +52,8 @@ export async function chatReference(
   metadata.quote = {
     id,
     author: row.author,
+    ...(row.role === "assistant" && row.metadata?.reply_to_message_id
+      ? { replyToId: Number(row.metadata.reply_to_message_id) } : {}),
     // Keep the complete quoted message for agent resolution. The UI may show
     // a preview, but follow-up requests such as “add these” need every item.
     content: row.content,

@@ -2,7 +2,7 @@
   "expo": {
     "name": "Nomi",
     "slug": "nomi",
-    "version": "1.0.2",
+    "version": "1.0.3",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "scheme": "nomi",
@@ -12,8 +12,11 @@
       "bundleIdentifier": "com.shopwithnomi.app",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
-        "NSPhotoLibraryUsageDescription": "Nomi’s file handler can use photo access to open an image from your library. You can shop, chat, and split expenses without granting access."
-      }
+        "NSPhotoLibraryUsageDescription": "Nomi\u2019s file handler can use photo access to open an image from your library. You can shop, chat, and split expenses without granting access."
+      },
+      "associatedDomains": [
+        "applinks:shopwithnomi.com"
+      ]
     },
     "android": {
       "package": "com.shopwithnomi.app"

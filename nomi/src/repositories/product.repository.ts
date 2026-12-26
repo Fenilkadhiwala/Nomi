@@ -1,3 +1,4 @@
+// Older databases lack catalog_active. Treat an absent flag as active until catalog import.
 import { pool } from "../lib/db/pool";
 import { productWords } from "../services/matching";
 
@@ -42,19 +43,15 @@ export async function searchProducts(
         search_text,
         similarity(search_text, $1) AS score
       FROM products
-      WHERE $1 = ANY(keywords)
-         OR similarity(search_text, $1) > 0.2
-         OR EXISTS (
-           SELECT 1
-           FROM unnest(regexp_split_to_array(lower(concat_ws(' ', brand, name, pack_size)), '[^a-z0-9%]+')) AS product_word
-           CROSS JOIN unnest(regexp_split_to_array($1, '[^a-z0-9%]+')) AS query_word
-           WHERE length(query_word) >= 3
-             AND greatest(similarity(product_word, query_word), word_similarity(product_word, query_word)) >= 0.30
-         )
+      WHERE (to_jsonb(products)->>'catalog_active') IS DISTINCT FROM 'false' AND (
+           keywords @> ARRAY[$1]::text[]
+           OR keywords && $2::text[]
+           OR search_text % $1
+           OR search_text %> $1)
       ORDER BY score DESC
       LIMIT 5
     `,
-    [normalizedItem],
+    [normalizedItem, normalizedItem.split(/[^a-z0-9]+/).filter(w=>w.length>=3)],
   );
 
   return rows;
@@ -71,13 +68,20 @@ export async function lookupCatalogTerm(term: string, allowTypo = false) {
     >
   >(
     `SELECT id, brand, name, pack_size, price_cents,image_url FROM public.products
- WHERE ($1 NOT IN ('milk','eggs','butter','cream','fresh cream','dahi','paneer') OR category='dairy')
- AND ($1 <> 'milk' OR lower(name) !~ '(yogurt|chocolate|powder|sweet|cream)')
+ WHERE (to_jsonb(products)->>'catalog_active') IS DISTINCT FROM 'false' AND ($1 NOT IN ('milk','eggs','butter','cream','fresh cream','dahi','paneer') OR category='dairy')
+ AND ($1 NOT IN ('milk','whole milk','great value milk') OR lower(name) !~ '(yogurt|chocolate|powder|sweet|cream)')
  ${price ? "AND price_cents=$2" : ""}
- AND ($1 = ANY(keywords) OR (regexp_split_to_array(lower(concat_ws(' ',brand,name,pack_size)), '[^a-z0-9%]+') @> array_remove(regexp_split_to_array($1,'[^a-z0-9%]+'),'') AND $1 ~ '[a-z]'))
- ORDER BY ($1='milk' AND pack_size IN ('1 gal','52 oz','1/2 gal')) DESC NULLS LAST,
+ AND (keywords @> ARRAY[$1]::text[] OR (regexp_split_to_array(lower(coalesce(brand,'')||' '||name||' '||coalesce(pack_size,'')), '[^a-z0-9%]+') @> array_remove(regexp_split_to_array($1,'[^a-z0-9%]+'),'') AND $1 ~ '[a-z]'))
+ ORDER BY
+ ($1 IN ('onions','onion','potatoes','potato','tomatoes','tomato','apple','apples','bananas','banana','avocado','avocados','carrot','carrots','lettuce','garlic','ginger','pepper','peppers','strawberries','blueberries','mango','grapes','lemon','limes','cucumber','cilantro','spinach') AND category='produce') DESC,
+ ($1 IN ('chicken','chicken breast','ground beef','salmon') AND category='meat & seafood') DESC,
+ ($1 IN ('chicken','chicken breast') AND lower(name) LIKE '%boneless%' AND lower(name) NOT LIKE '%frozen%') DESC,
+ ($1='water' AND category='beverages' AND lower(name) ~ '(drinking|spring|purified) water') DESC,
+ ($1 IN ('whole milk','milk','great value milk') AND lower(pack_size) IN ('1 gal','52 oz','1/2 gal','128 fl oz','64 fl oz','half gallon','gallon')) DESC NULLS LAST,
+ ($1='eggs' AND lower(pack_size) IN ('12 count','12 ct','18 count')) DESC NULLS LAST,
  ($1='bread' AND category='bakery') DESC NULLS LAST,
- (lower(name)=$1) DESC, ($1=ANY(keywords)) DESC NULLS LAST, similarity(search_text,$1) DESC NULLS LAST, id LIMIT 3`,
+ ($1 IN ('whole milk','milk','great value milk') AND lower(pack_size) IN ('1 gal','128 fl oz','gallon')) DESC NULLS LAST,
+ (lower(name)=$1) DESC, (image_url LIKE 'https://%') DESC NULLS LAST, ($1=ANY(keywords)) DESC NULLS LAST, similarity(search_text,$1) DESC NULLS LAST, id LIMIT 3`,
     price ? [term, Math.round(Number(price[1]) * 100)] : [term],
   );
   if (rows.length || !allowTypo) return rows;
@@ -86,28 +90,22 @@ export async function lookupCatalogTerm(term: string, allowTypo = false) {
   const candidates = await pool.query<(typeof rows)[number]>(
     `WITH query_words AS (
        SELECT DISTINCT word FROM unnest($1::text[]) AS word
-     ), product_words AS (
-       SELECT p.id,p.brand,p.name,p.pack_size,p.price_cents,p.image_url,p.search_text,
-              word
-       FROM public.products p
-       CROSS JOIN LATERAL unnest(
-         p.keywords || regexp_split_to_array(lower(concat_ws(' ',p.brand,p.name,p.pack_size)),'[^a-z0-9%]+')
-       ) AS word
-       WHERE ($2::int IS NULL OR p.price_cents=$2) AND length(word)>=3
      ), ranked AS (
        SELECT p.id,p.brand,p.name,p.pack_size,p.price_cents,p.image_url,
-              count(DISTINCT q.word) FILTER (
-                WHERE greatest(similarity(p.word,q.word),word_similarity(q.word,p.word)) >= .30
-              ) AS matched_words,
-              max(greatest(similarity(p.word,q.word),word_similarity(q.word,p.word))) AS word_score,
-              similarity(max(p.search_text),$3) AS phrase_score
-       FROM product_words p CROSS JOIN query_words q
-       GROUP BY p.id,p.brand,p.name,p.pack_size,p.price_cents,p.image_url
+              count(*) FILTER (WHERE word_similarity(q.word,p.search_text)>=.4) AS matched_words,
+              max(word_similarity(q.word,p.search_text)) AS word_score,
+              similarity(p.name,$3) AS phrase_score,
+              (p.category='produce' AND lower(p.pack_size) IN ('each','per lb')) AS loose_produce
+       FROM public.products p JOIN query_words q
+         ON (p.keywords @> ARRAY[q.word] OR p.search_text %> q.word OR p.search_text % q.word
+             OR (length(q.word)>=5 AND p.search_text ILIKE '%'||left(q.word,3)||'%'))
+       WHERE (to_jsonb(p)->>'catalog_active') IS DISTINCT FROM 'false' AND ($2::int IS NULL OR p.price_cents=$2)
+       GROUP BY p.id
      )
      SELECT id,brand,name,pack_size,price_cents,image_url
      FROM ranked
      WHERE matched_words>0 AND word_score>=.30
-     ORDER BY matched_words DESC,word_score DESC,phrase_score DESC,id
+     ORDER BY matched_words DESC, (word_score + phrase_score + CASE WHEN loose_produce AND word_score >= .50 THEN .35 ELSE 0 END) DESC,id
      LIMIT 3`,
     [words, price ? Math.round(Number(price[1]) * 100) : null, term],
   );

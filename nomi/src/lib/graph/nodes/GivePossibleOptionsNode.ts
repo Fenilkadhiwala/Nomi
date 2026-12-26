@@ -46,8 +46,8 @@ export async function givePossibleOptions(
       `SELECT *,
               similarity(search_text, $1) AS score
        FROM products
-       WHERE $2 = ANY(keywords)
-          OR similarity(search_text, $1) > 0.2
+       WHERE (to_jsonb(products)->>'catalog_active') IS DISTINCT FROM 'false' AND ($2 = ANY(keywords)
+          OR similarity(search_text, $1) > 0.2)
        ORDER BY score DESC
        LIMIT 5`,
       [requestedItem.itemHint, requestedItem.itemHint.toLowerCase()],
@@ -227,8 +227,8 @@ export async function givePossibleOptions(
       `SELECT *,
               similarity(search_text, $1) AS score
        FROM products
-       WHERE $2 = ANY(keywords)
-          OR similarity(search_text, $1) > 0.2
+       WHERE (to_jsonb(products)->>'catalog_active') IS DISTINCT FROM 'false' AND ($2 = ANY(keywords)
+          OR similarity(search_text, $1) > 0.2)
        ORDER BY score DESC
        LIMIT 5`,
       [requestedItem.itemHint, requestedItem.itemHint.toLowerCase()],
