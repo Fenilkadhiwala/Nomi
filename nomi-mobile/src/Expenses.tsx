@@ -1,3 +1,4 @@
+import { useTheme } from "./ThemeProvider";
 import { useState } from "react";
 import {
   ActivityIndicator,
@@ -9,23 +10,13 @@ import { ArrowLeft, Wallet, Users } from "lucide-react-native";
 import { useResource, useRefresh } from "./hooks";
 import { useShop } from "./Shopping";
 import { Claims, Order } from "./Orders";
-import {
-  c,
-  s,
-  T,
-  Title,
-  Hint,
-  Tag,
-  Pick,
-  Entry,
-  Btn,
-  Empty,
-  ErrorText,
-} from "./ui";
+import { T, Title, Hint, Tag, Pick, Entry, Btn, Empty, ErrorText } from "./ui";
 import { usd, type Receipt } from "./shared/expense.service";
 import type { Overview } from "./models";
 
 function Balance({ amount }: { amount: number }) {
+  const { c } = useTheme();
+
   return (
     <T bold color={amount < 0 ? c.red : amount ? c.blue : c.sub}>
       {amount
@@ -35,6 +26,8 @@ function Balance({ amount }: { amount: number }) {
   );
 }
 export function Expenses({ user }: { user: number }) {
+  const { c, s } = useTheme();
+
   const { data, error, refresh, loading } = useResource<Overview>("expenses");
   const [groups, set] = useState(false),
     [person, expand] = useState<number>(),
@@ -64,13 +57,22 @@ export function Expenses({ user }: { user: number }) {
       <View
         style={[
           s.between,
-          { backgroundColor: c.indigo, padding: 20, borderRadius: 22 },
+          s.card,
+          { flexDirection: "row", paddingVertical: 20 },
         ]}
       >
         {["You’re owed", "You owe"].map((v, i) => (
           <View key={v} style={s.fill}>
-            <T color={c.lilac}>{v}</T>
-            <T display size={25} color={i ? c.white : c.yellow}>
+            <T size={14} color={c.sub}>
+              {v}
+            </T>
+            <T
+              display
+              size={25}
+              color={i ? c.ink : c.blue}
+              adjustsFontSizeToFit
+              lines={1}
+            >
               {data ? usd(i ? owe : owed) : "—"}
             </T>
           </View>
@@ -137,6 +139,8 @@ function Detail({
   group: number;
   back: () => void;
 }) {
+  const { s } = useTheme();
+
   const shop = useShop(group, user);
   const { data, error, refresh, loading } = useResource<{
     name: string;

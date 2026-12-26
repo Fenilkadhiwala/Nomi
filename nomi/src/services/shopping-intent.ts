@@ -4,6 +4,11 @@ import { near } from "./matching";
 const aliases = new Map([
   ["milks", "milk"],
   ["breads", "bread"],
+  ["panner", "paneer"],
+  ["panir", "paneer"],
+  ["sizwan", "schezwan"],
+  ["schezwan", "schezwan"],
+  ["chuteny", "chutney"],
   ["egg", "eggs"],
   ["onion", "onions"],
   ["banana", "bananas"],
@@ -256,7 +261,7 @@ export function consentRequest(message:string) {
 export function freshAdd(message: string) {
   const text = commandText(message);
   return (
-    /^(?:can you |could you )?(?:please )?(?:also )?add\s+/.test(text) ||
+    /^(?:(?:i|we) want to |want to |can we |could we |please )?(?:can you |could you )?(?:please )?(?:also )?add\s+/.test(text) ||
     /^common(?:\s*:|\s+\w+)/.test(text)
   );
 }
@@ -264,7 +269,7 @@ export function parseAdd(message: string, members: Member[], user: number) {
   if (!freshAdd(message)) return null;
   let body = commandText(message)
     .replace(/^(?:can you|could you) (.+)\?$/, "$1")
-    .replace(/^(?:can you |could you )?(?:please )?(?:also )?add\s+/, "")
+    .replace(/^(?:(?:i|we) want to |want to |can we |could we |please )?(?:can you |could you )?(?:please )?(?:also )?add\s+/, "")
     .replace(/\s+to (?:the |my |our )?(?:group )?cart$/, "");
   const commonList = /^common\s*:/i.test(body);
   if (commonList) {
@@ -281,14 +286,16 @@ export function parseAdd(message: string, members: Member[], user: number) {
     )
   )
     return null;
+  const allCommon = /\ball\s+(?:in|as)\s+common\b|\ball\s+common\b/i.test(body);
   const common = /\bcommon\b/.test(body);
+  if (allCommon) body = body.replace(/\s+all\s+(?:in|as)\s+common\b|\s+all\s+common\b/gi, " ");
   body = body
     .replace(/\b(?:as )?common\b/g, " ")
     .replace(/\s+/g, " ")
     .trim();
   let memberIds: number[] | undefined;
   const parts = body.split(/\s+(?:only )?(?:for|split (?:with|between))\s+/);
-  let everyone = common;
+  let everyone = common || allCommon;
   if (parts.length > 1) {
     body = parts[0];
     const names = parts[1]

@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { OnResponseChunk } from "./streamFinalResponse";
 
 type ResponseStreamContext = {
+  generatedOnly?: boolean;
   onChunk: OnResponseChunk;
 };
 

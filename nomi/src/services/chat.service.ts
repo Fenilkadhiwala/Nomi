@@ -1,4 +1,5 @@
 import { after } from "next/server";
+import {streamOutcome,turnOutcome} from "../lib/langchain/nomiReply";
 import {chatReference} from "./chat-reference";
 import { pushChat } from "./chat-push";
 import { getCompiledGraph } from "../lib/graph/graph";
@@ -130,7 +131,13 @@ export async function getChatResponse(
   const agentContext = createAgentContext(groupId, Number(senderId));
 
   await verifyGroupMembership(groupId, senderId);
-  const reference=await chatReference(threadId,groupId,text,replyToId);
+  const reference = await chatReference(
+    threadId,
+    groupId,
+    text,
+    replyToId,
+    Number(senderId),
+  );
 
   // =========================================
   // 1. SAVE HUMAN MESSAGE
@@ -195,6 +202,18 @@ export async function getChatResponse(
       currentMessageId: userMessage.id,
     });
     conversationContext.currentQuote = reference.metadata.quote;
+    // Resolve explicit replies outside the history window, including revisions
+    // of the same recipe. A different member's recipe cannot authorize a cart.
+    const recipe = await pool.query(
+      `SELECT m.id::int,m.content,m.metadata->'recipeOffer' AS "recipeOffer"
+       FROM public.messages m
+       WHERE m.thread_id=$1 AND m.role='assistant' AND m.id<$2
+       AND m.metadata->'recipeOffer'->>'userId'=$3
+       AND (m.metadata->'recipeOffer'->>'expiresAt')::bigint>$4
+       AND ($5::text IS NULL OR m.id::text=$5 OR m.metadata->'recipeOffer'->>'root'=$5)
+       ORDER BY m.id DESC LIMIT 1`,
+      [threadId,userMessage.id,senderId,Date.now(),replyToId??null]);
+    conversationContext.activeRecipe=recipe.rows[0];
 
     console.log("Nomi context initialized:", {
       userId: conversationContext.currentUser.id,
@@ -222,20 +241,20 @@ export async function getChatResponse(
     // 5. EXECUTE GRAPH WITH BOTH CONTEXTS
     // =========================================
 
+    let streamed=false;
+    const writer={generatedOnly:true,onChunk:async(piece:string)=>{if(piece.trim())streamed=true;await assistantStream.onChunk(piece)}};
     const result = await conversationContextStorage.run(
       conversationContext,
 
       async () => {
         return responseStreamContext.run(
-          {
-            onChunk: assistantStream.onChunk,
-          },
+          writer,
 
           async () => {
             return graph.invoke(
               {
                 message: text,
-                recipeOffer: null,
+                recipeOffer:null,
                 clarification: false,
                 quotedTerm: "quotedTerm" in reference ? reference.quotedTerm ?? null : null,
                 repeat: reference.repeat ?? null,
@@ -256,7 +275,13 @@ export async function getChatResponse(
       },
     );
 
-    const response = formatAIResponse(result.lastResponse);
+    let response = formatAIResponse(result.lastResponse);
+    // Legacy nodes return internal outcomes (including validation failures).
+    // Render them once, without giving the writer access to mutation tools.
+    if(response&&!streamed&&!result.shareCard&&!result.cartSnapshot){
+      response=await responseStreamContext.run(writer,()=>streamOutcome(
+        turnOutcome("shopping",text,response,result.pendingOptions??[],conversationContext),writer.onChunk));
+    }
 
     // =========================================
     // 6. HOUSEHOLD-ONLY MESSAGE

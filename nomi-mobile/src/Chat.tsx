@@ -1,3 +1,4 @@
+import { useTheme } from "./ThemeProvider";
 import { useTyping } from "./useTyping";
 import {
   useEffect,
@@ -16,7 +17,6 @@ import {
   Pressable,
   ScrollView,
   Text,
-  Image,
 } from "react-native";
 import {
   ArrowUp,
@@ -25,9 +25,8 @@ import {
   ArrowDown,
   Copy,
   Check,
-  Sandwich,
-  Utensils,
-  Soup,
+  Plus,
+  Ellipsis,
 } from "lucide-react-native";
 import * as Clipboard from "expo-clipboard";
 import { marked, type Token } from "marked";
@@ -35,21 +34,18 @@ import PusherModule from "pusher-js/react-native";
 import { api, stream } from "./api";
 import { timeline, choicesFor, recipeActionId } from "./logic";
 import { useRefresh } from "./hooks";
-import { BuddyFace, Groceries } from "./Art";
-import { Choices, BasketPreview, Amount, type Controls } from "./Shopping";
-import { Checkout, Pending, Claims } from "./Orders";
+import { BuddyFace, NomiFace } from "./Art";
+import { Dictation } from "./Dictation";
+import { Ideas, MealIdeas } from "./Ideas";
 import {
-  s,
-  c,
-  T,
-  Tag,
-  Hint,
-  Tool,
-  Btn,
-  ErrorText,
-  errorText,
-  font,
-} from "./ui";
+  Catalog,
+  Choices,
+  BasketPreview,
+  Amount,
+  type Controls,
+} from "./Shopping";
+import { Checkout, Pending, Claims } from "./Orders";
+import { T, Tag, Hint, Tool, Btn, ErrorText, errorText, Sheet } from "./ui";
 import type { Profile, Person, Tab, Group } from "./models";
 import type { ChatMessage } from "./shared/types";
 import type { ShareCard } from "./shared/share-card";
@@ -84,6 +80,7 @@ type Props = {
   members: Person[];
   updateGroups: () => void;
   visible: boolean;
+  ideas: boolean;
 };
 function rich(tokens: Token[]): ReactNode {
   return tokens.map((t, i) => {
@@ -91,7 +88,7 @@ function rich(tokens: Token[]): ReactNode {
     if (t.type === "list")
       return t.items.map((item: Token, j: number) => (
         <Text key={j}>
-          {j ? "\n" : ""}
+          {j || i ? "\n" : ""}
           {t.ordered ? j + 1 + ". " : "• "}
           {"tokens" in item && item.tokens ? rich(item.tokens) : item.raw}
         </Text>
@@ -102,7 +99,7 @@ function rich(tokens: Token[]): ReactNode {
         key={i}
         style={
           bold
-            ? { fontFamily: font.bold }
+            ? { fontWeight: "600" }
             : t.type === "em"
               ? { fontStyle: "italic" }
               : undefined
@@ -137,6 +134,8 @@ function Share({
   go: Props["go"];
   user: number;
 }) {
+  const { s } = useTheme();
+
   return (
     <View style={s.card}>
       <Tag>
@@ -191,198 +190,167 @@ function Bubble({
   shop,
   members,
   go,
+  actions,
 }: {
   item: ChatMessage;
   shop: Controls;
   members: Person[];
   go: Props["go"];
+  actions: () => void;
 }) {
-  const [copied, set] = useState(false);
+  const { c, s } = useTheme();
+
   const meta = m.metadata;
-  const time = m.created_at
-    ? new Date(m.created_at).toLocaleTimeString([], {
-        hour: "numeric",
-        minute: "2-digit",
-      })
-    : "";
   if (m.role === "system")
     return (
       <T color={c.sub} size={12} style={{ textAlign: "center" }}>
         {m.content}
       </T>
     );
-  if (m.role === "assistant") {
-    const choices = choicesFor(m, shop.group);
-    const caption =
-      (meta?.cartSnapshot || meta?.shareCard) &&
-      /^\$[\d,]+\.\d{2}$/.test(m.content)
-        ? ""
-        : choiceCaption(m.content, choices);
-    return (
-      <View
-        style={{
-          backgroundColor: c.lilac,
-          borderRadius: 20,
-          borderTopLeftRadius: 5,
-          padding: 12,
-          paddingTop: 4,
-          gap: 8,
-          alignSelf: "flex-start",
-          minWidth: 174,
-          width:
-            choices?.length || meta?.shareCard || meta?.cartSnapshot
-              ? "100%"
-              : undefined,
-          maxWidth: "100%",
-        }}
-      >
-        <View style={s.between}>
-          <View style={s.row}>
-            <Image
-              source={require("../assets/nomi.png")}
-              style={{ width: 28, height: 28, borderRadius: 14 }}
-            />
-            <T bold color={c.indigo}>
-              Nomi
-            </T>
-            <T size={11} color={c.sub}>
-              {time}
-            </T>
-          </View>
-          {!meta?.is_streaming && (
-            <Tool
-              icon={copied ? Check : Copy}
-              label="Copy response"
-              color={c.indigo}
-              onPress={async () => {
-                if (await Clipboard.setStringAsync(m.content)) {
-                  set(true);
-                  setTimeout(() => set(false), 1800);
-                }
+  const assistant = m.role === "assistant";
+  const own = !assistant && Number(m.sender_id) === shop.user;
+  const peer = !own && !assistant;
+  const person = peer
+    ? members.find((p) => p.user_id === Number(m.sender_id))
+    : undefined;
+  const choices = assistant ? choicesFor(m, shop.group) : undefined;
+  const hasCard =
+    assistant && !!(choices?.length || meta?.shareCard || meta?.cartSnapshot);
+  const caption = !assistant
+    ? m.content
+    : (meta?.cartSnapshot || meta?.shareCard) &&
+        /^\$[\d,]+\.\d{2}$/.test(m.content)
+      ? ""
+      : choiceCaption(m.content, choices);
+  const color = own ? c.onOutgoing : c.ink;
+  return (
+    <View style={{ gap: 6, alignItems: own ? "flex-end" : "flex-start" }}>
+      {(peer || assistant) && (
+        <View style={[s.row, { gap: 6, marginLeft: 4 }]}>
+          {assistant ? (
+            <NomiFace size={25} />
+          ) : (
+            <BuddyFace size={23} config={person?.buddy_config} />
+          )}
+          <T bold size={13} color={c.sub}>
+            {assistant ? "Nomi" : (person?.name ?? "Member")}
+          </T>
+        </View>
+      )}
+      {(!!caption || meta?.quote) && (
+        <Pressable
+          disabled={meta?.is_streaming}
+          onPress={actions}
+          onLongPress={actions}
+          accessibilityRole="button"
+          accessibilityHint="Show message time, reply or copy"
+          style={({ pressed }) => ({
+            maxWidth: own ? "86%" : "94%",
+            backgroundColor: own ? c.outgoing : c.incoming,
+            borderRadius: 22,
+            borderBottomRightRadius: own ? 6 : 22,
+            borderBottomLeftRadius: own ? 22 : 6,
+            paddingVertical: 10,
+            paddingHorizontal: 15,
+            gap: 7,
+            opacity: pressed ? 0.75 : 1,
+          })}
+        >
+          {meta?.quote && (
+            <View
+              style={{
+                borderLeftWidth: 2,
+                borderColor: color,
+                paddingLeft: 9,
+                opacity: 0.85,
               }}
+            >
+              <T size={13} bold color={color}>
+                {meta.quote.author}
+              </T>
+              <T size={14} lines={2} color={color}>
+                {meta.quote.content.replace(/\*\*/g, "")}
+              </T>
+            </View>
+          )}
+          {assistant ? (
+            <Markdown content={caption} />
+          ) : (
+            <T color={color}>{caption}</T>
+          )}
+        </Pressable>
+      )}
+      {hasCard && (
+        <View style={{ width: "100%", gap: 9 }}>
+          {meta?.shareCard && (
+            <Share card={meta.shareCard} go={go} user={shop.user} />
+          )}
+          {meta?.cartSnapshot && (
+            <View style={s.card}>
+              <BasketPreview basket={meta.cartSnapshot} />
+            </View>
+          )}
+          {choices?.map((choice) => (
+            <Choices
+              key={choice.sourceMessageId + "-" + choice.itemIndex}
+              shop={shop}
+              choice={choice}
             />
+          ))}
+          {!caption && !meta?.is_streaming && (
+            <Tool icon={Ellipsis} label="Message actions" onPress={actions} />
           )}
         </View>
-        {!!caption && <Markdown content={caption} />}
-        {meta?.shareCard && (
-          <Share card={meta.shareCard} go={go} user={shop.user} />
-        )}
-        {meta?.cartSnapshot && (
-          <View style={s.card}>
-            <BasketPreview basket={meta.cartSnapshot} />
-          </View>
-        )}
-        {choices?.map((choice) => (
-          <Choices
-            key={choice.sourceMessageId + "-" + choice.itemIndex}
-            shop={shop}
-            choice={choice}
-          />
-        ))}
-      </View>
-    );
-  }
-  const own = Number(m.sender_id) === shop.user,
-    person = members.find((p) => p.user_id === Number(m.sender_id));
+      )}
+    </View>
+  );
+}
+
+function MessageActions({
+  item,
+  author,
+  reply,
+  close,
+}: {
+  item: ChatMessage;
+  author: string;
+  reply: () => void;
+  close: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const [error, fail] = useState("");
   return (
-    <View
-      style={[
-        s.row,
-        {
-          alignSelf: own ? "flex-end" : "flex-start",
-          alignItems: "flex-end",
-          maxWidth: "88%",
-        },
-      ]}
-    >
-      {!own && <BuddyFace size={32} config={person?.buddy_config} />}
-      <View
-        style={{
-          gap: 4,
-          flexShrink: 1,
-          alignItems: own ? "flex-end" : "flex-start",
-        }}
-      >
-        <T size={12} bold color={c.sub}>
-          {own ? "You" : (person?.name ?? "Member")} · {time}
-        </T>
-        <View
-          style={{
-            backgroundColor: own ? c.blue : c.muted,
-            paddingVertical: 11,
-            paddingHorizontal: 15,
-            borderRadius: 19,
-            borderBottomRightRadius: own ? 4 : 19,
-            borderBottomLeftRadius: own ? 19 : 4,
+    <Sheet title={author} close={close}>
+      {item.created_at && (
+        <Hint>{new Date(item.created_at).toLocaleString()}</Hint>
+      )}
+      {!!item.content && <T lines={4}>{item.content}</T>}
+      <Btn icon={Reply} onPress={reply}>
+        Reply
+      </Btn>
+      {!!item.content && (
+        <Btn
+          icon={copied ? Check : Copy}
+          tone="soft"
+          onPress={async () => {
+            try {
+              if (!(await Clipboard.setStringAsync(item.content)))
+                throw Error();
+              setCopied(true);
+              fail("");
+            } catch {
+              fail("Couldn’t copy the message.");
+            }
           }}
         >
-          <T color={own ? c.white : c.ink}>{m.content}</T>
-        </View>
-      </View>
-    </View>
+          {copied ? "Copied" : "Copy"}
+        </Btn>
+      )}
+      <ErrorText message={error} />
+    </Sheet>
   );
 }
-function Welcome({
-  first,
-  group,
-  send,
-}: {
-  first: string;
-  group: string;
-  send: (text: string) => void;
-}) {
-  const name = group.toLowerCase();
-  const ideas = /birthday|bday/.test(name)
-    ? ["birthday cake", "party pizza", "party snacks"]
-    : /31st|new year|nye|party/.test(name)
-      ? ["party pizza", "mocktails", "party snacks"]
-      : /trip|travel|vacation|camp/.test(name)
-        ? ["sandwiches", "travel snacks", "easy picnic"]
-        : ["white sauce pasta", "homemade pizza", "easy dinner"];
-  return (
-    <View style={[s.stack, { paddingVertical: 20 }]}>
-      <Groceries height={132} />
-      <T display size={31}>
-        Hi, {first}.
-      </T>
-      <T color={c.sub}>
-        Pick an idea for {group}, get the recipe, and shop its ingredients.
-      </T>
-      <View style={s.wrap}>
-        <Btn
-          small
-          tone="warm"
-          icon={Sandwich}
-          onPress={() =>
-            send(`Give me a recipe for ${ideas[0]} and add the ingredients`)
-          }
-        >
-          {ideas[0]}
-        </Btn>
-        <Btn
-          small
-          tone="soft"
-          icon={Soup}
-          onPress={() =>
-            send(`Give me a recipe for ${ideas[1]} and add the ingredients`)
-          }
-        >
-          {ideas[1]}
-        </Btn>
-        <Btn
-          small
-          icon={Utensils}
-          tone="soft"
-          onPress={() =>
-            send(`Give me a recipe for ${ideas[2]} and add the ingredients`)
-          }
-        >
-          {ideas[2]}
-        </Btn>
-      </View>
-    </View>
-  );
-}
+
 export function Chat({
   shop,
   group,
@@ -391,7 +359,10 @@ export function Chat({
   go,
   updateGroups,
   visible,
+  ideas,
 }: Props) {
+  const { c, s, scheme } = useTheme();
+
   const thread = "group_" + group.id;
   const { receive, sent, stop, edit, label } = useTyping(
     group.id,
@@ -532,6 +503,8 @@ export function Chat({
     }
   }, [visible, history]);
   const [reply, setReply] = useState<ChatMessage>();
+  const [selected, select] = useState<ChatMessage>();
+  const [catalog, showCatalog] = useState(false);
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
   useEffect(() => setReply(undefined), [thread]);
   const author = (m: ChatMessage) =>
@@ -583,6 +556,14 @@ export function Chat({
       }
     }
   }
+  function selectIdea(prompt: string) {
+    go("Chat");
+    write((current) =>
+      current.trim() ? current.trimEnd() + "\n" + prompt : prompt,
+    );
+    requestAnimationFrame(() => input.current?.focus());
+  }
+  if (ideas) return <Ideas group={group.name} choose={selectIdea} />;
   const hasHistory = rows.some((r) => r.role !== "system");
   const recipeId = recipeActionId(rows, shop.user);
   return (
@@ -602,31 +583,22 @@ export function Chat({
             scrollEventThrottle={50}
             style={s.fill}
             contentContainerStyle={{
-              padding: 14,
-              gap: 16,
+              paddingHorizontal: 16,
+              paddingTop: 10,
+              paddingBottom: 6,
+              gap: 10,
               flexGrow: 1,
               justifyContent: "flex-end",
             }}
             renderItem={({ item }) => (
-              <View>
-                {item.metadata?.quote && (
-                  <View
-                    style={{
-                      borderLeftWidth: 3,
-                      borderColor: c.blue,
-                      padding: 8,
-                      backgroundColor: c.lilac,
-                      borderRadius: 8,
-                      marginBottom: 5,
-                    }}
-                  >
-                    <T bold color={c.blue} size={12}>
-                      {item.metadata.quote.author}
-                    </T>
-                    <Text numberOfLines={2}>{item.metadata.quote.content}</Text>
-                  </View>
-                )}
-                <Bubble shop={shop} go={go} members={members} item={item} />
+              <View style={{ gap: 8 }}>
+                <Bubble
+                  shop={shop}
+                  go={go}
+                  members={members}
+                  item={item}
+                  actions={() => select(item)}
+                />
                 {recipeId === item.id && (
                   <Btn
                     small
@@ -636,46 +608,45 @@ export function Chat({
                     Add ingredients to cart
                   </Btn>
                 )}
-                {item.role !== "system" && !item.metadata?.is_streaming && (
-                  <Pressable
-                    hitSlop={6}
-                    accessibilityRole="button"
-                    accessibilityLabel={"Reply to " + author(item)}
-                    onPress={() => {
-                      setReply(item);
-                      input.current?.focus();
-                    }}
-                    style={{
-                      alignSelf:
-                        Number(item.sender_id) === shop.user
-                          ? "flex-end"
-                          : "flex-start",
-                      padding: 5,
-                      flexDirection: "row",
-                      gap: 4,
-                    }}
-                  >
-                    <Reply size={15} color={c.sub} />
-                    <T size={12} color={c.sub}>
-                      Reply
-                    </T>
-                  </Pressable>
-                )}
               </View>
             )}
             ListHeaderComponent={
               <View style={s.stack}>
                 {sending && !rows.some((m) => m.metadata?.is_streaming) && (
-                  <T color={c.blue} size={14}>
-                    Nomi is typing…
-                  </T>
+                  <View
+                    accessible
+                    accessibilityLiveRegion="polite"
+                    accessibilityLabel="Nomi is typing"
+                    style={[
+                      s.row,
+                      {
+                        gap: 4,
+                        alignSelf: "flex-start",
+                        borderRadius: 22,
+                        backgroundColor: c.incoming,
+                        paddingHorizontal: 16,
+                        paddingVertical: 16,
+                      },
+                    ]}
+                  >
+                    {[0.48, 1, 0.48].map((opacity, i) => (
+                      <View
+                        key={i}
+                        style={{
+                          width: 7,
+                          height: 7,
+                          borderRadius: 4,
+                          backgroundColor: c.sub,
+                          opacity,
+                        }}
+                      />
+                    ))}
+                  </View>
                 )}
                 {!hasHistory && !sending && !error && (
-                  <Welcome
-                    first={profile.user.name.split(" ")[0]}
-                    group={group.name}
-                    send={send}
-                  />
+                  <View style={{ gap: 14, paddingTop: 18 }}>
+                    <MealIdeas group={group.name} choose={selectIdea} />
+                  </View>
                 )}
                 <Checkout shop={shop} go={go} />
                 <Claims shop={shop} />
@@ -690,16 +661,14 @@ export function Chat({
               position: "absolute",
               alignSelf: "center",
               bottom: 2,
-              backgroundColor: c.white,
+              backgroundColor: c.action,
               borderRadius: 24,
-              borderColor: c.line,
-              borderWidth: 1,
             }}
           >
             <Tool
               label="Jump to latest"
               icon={ArrowDown}
-              color={c.blue}
+              color={c.onAction}
               onPress={scroll}
             />
           </View>
@@ -733,7 +702,7 @@ export function Chat({
           </T>
         </View>
       )}
-      <View style={{ paddingHorizontal: 13, paddingVertical: 8 }}>
+      <View style={{ paddingHorizontal: 16, paddingTop: 6, paddingBottom: 6 }}>
         {reply && (
           <View
             style={[
@@ -741,7 +710,7 @@ export function Chat({
               {
                 padding: 10,
                 borderRadius: 12,
-                backgroundColor: c.lilac,
+                backgroundColor: c.tint,
                 marginBottom: 6,
               },
             ]}
@@ -750,7 +719,9 @@ export function Chat({
               <T bold color={c.blue} size={13}>
                 Replying to {author(reply)}
               </T>
-              <Text numberOfLines={2}>{reply.content}</Text>
+              <T size={14} lines={2}>
+                {reply.content}
+              </T>
             </View>
             <Pressable
               accessibilityLabel="Cancel reply"
@@ -791,22 +762,32 @@ export function Chat({
         <View
           style={[
             s.row,
+            s.floating,
             {
-              padding: 6,
-              paddingLeft: 16,
-              borderWidth: 1,
-              borderColor: "#D4CFDA",
-              backgroundColor: c.white,
-              borderRadius: 27,
+              gap: 0,
+              borderRadius: 26,
+              paddingHorizontal: 2,
+              paddingVertical: 2,
               alignItems: "flex-end",
+              borderWidth: 0.5,
+              borderColor: c.line,
             },
           ]}
         >
+          <Tool
+            icon={Plus}
+            label="Find groceries"
+            onPress={() => {
+              Keyboard.dismiss();
+              showCatalog(true);
+            }}
+          />
           <TextInput
             ref={input}
             accessibilityLabel="Message"
             autoCapitalize="sentences"
-            placeholder={"Message " + group.name + "…"}
+            keyboardAppearance={scheme}
+            placeholder="Message"
             placeholderTextColor={c.sub}
             value={draft}
             onChangeText={(text) => {
@@ -829,20 +810,58 @@ export function Chat({
               height: draft ? height : 44,
               paddingVertical: 11,
               color: c.ink,
-              fontFamily: font.text,
+              paddingHorizontal: 3,
               fontSize: 16,
             }}
           />
-          <Tool
-            label="Send message"
-            icon={ArrowUp}
-            color={c.white}
-            bg={c.blue}
-            disabled={!draft.trim() || sending || shop.busy || loading}
-            onPress={() => send(draft)}
-          />
+          {draft.trim() ? (
+            <View style={{ padding: 4 }}>
+              <Tool
+                label="Send message"
+                icon={ArrowUp}
+                size={36}
+                color={c.onOutgoing}
+                bg={c.outgoing}
+                disabled={sending || shop.busy || loading}
+                onPress={() => send(draft)}
+              />
+            </View>
+          ) : (
+            visible &&
+            !sending && (
+              <Dictation
+                insert={(text) => {
+                  write(text);
+                  requestAnimationFrame(() => input.current?.focus());
+                }}
+                mention={() => {
+                  write("@");
+                  input.current?.focus();
+                }}
+              />
+            )
+          )}
         </View>
       </View>
+      {visible && catalog && (
+        <Catalog shop={shop} close={() => showCatalog(false)} />
+      )}
+      {visible && selected && (
+        <MessageActions
+          item={selected}
+          author={
+            selected.role === "user" && Number(selected.sender_id) === shop.user
+              ? "You"
+              : author(selected)
+          }
+          close={() => select(undefined)}
+          reply={() => {
+            setReply(selected);
+            select(undefined);
+            requestAnimationFrame(() => input.current?.focus());
+          }}
+        />
+      )}
     </View>
   );
 }

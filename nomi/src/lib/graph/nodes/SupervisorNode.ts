@@ -1,7 +1,6 @@
 import { streamOutcome, turnOutcome } from "@/src/lib/langchain/nomiReply";
 import { pool } from "@/src/lib/db/pool";
 import { referencesChoices } from "../productChoices";
-import { freshAdd } from "@/src/services/shopping-intent";
 import { getResponseStreamCallback } from "@/src/lib/langchain/responseStreamContext";
 
 import { requireConversationContext } from "@/src/lib/memory/conversationContext";
@@ -108,9 +107,7 @@ export async function supervisorNode(state: State) {
 
     context,
 
-    freshAdd(state.message)
-      ? { ...conversationContext, conversationHistory: [] }
-      : conversationContext,
+    conversationContext,
 
     onChunk,
   );

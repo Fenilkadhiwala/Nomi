@@ -1,17 +1,23 @@
 import { Image } from "react-native";
-import Svg, { G, Path, Circle, Ellipse, Rect } from "react-native-svg";
+import Svg, { G, Circle, Path, Ellipse, Rect } from "react-native-svg";
 import {
   BUDDY_COLORS,
   DEFAULT_BUDDY,
   type BuddyConfig,
 } from "./shared/buddy-config";
-import { c } from "./ui";
+// Keep the character artwork legible on its own pastel fills in either theme.
+const c = {
+  ink: "#22232A",
+  blue: "#255CC0",
+  orange: "#FA714D",
+};
 
-export function Brand({ size = 34 }: { size?: number }) {
+export function NomiFace({ size = 56 }: { size?: number }) {
   return (
     <Image
+      accessibilityLabel="Nomi"
       source={require("../assets/icon.png")}
-      style={{ width: size, height: size, borderRadius: size * 0.32 }}
+      style={{ width: size, height: size, borderRadius: size * 0.3 }}
     />
   );
 }
@@ -27,7 +33,7 @@ export function Groceries({ height = 150 }: { height?: number }) {
         strokeLinecap="round"
       >
         <G rotation={-21} origin="117,102">
-          <Rect x="86" y="4" width="46" height="132" rx="23" fill={c.yellow} />
+          <Rect x="86" y="4" width="46" height="132" rx="23" fill={"#F9C657"} />
           <Path
             d="M107 16l-14 9m26 7L93 48m27 6L94 70m26 5L99 88"
             stroke="#AE6234"

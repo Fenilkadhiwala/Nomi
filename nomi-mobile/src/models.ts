@@ -58,6 +58,12 @@ export type Shop = {
   stripeEnabled: boolean;
 };
 export type Action =
+  | {
+      kind: "cart_split";
+      version: string;
+      onlyLines: number[];
+      exceptions: { line: number; memberIds: number[] }[];
+    }
   | { kind: "unavailable"; version: string; line: number }
   | {
       kind: "terms";
@@ -123,4 +129,4 @@ export type Overview = {
   })[];
   groups: (Member & { members: number; total: number; count: number })[];
 };
-export type Tab = "Chat" | "Cart" | "Orders" | "Expenses";
+export type Tab = "Chat" | "Cart" | "Ideas" | "Orders" | "Expenses";

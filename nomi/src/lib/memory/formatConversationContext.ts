@@ -207,6 +207,8 @@ export function formatConversationContext(
   return JSON.stringify(
     {
       currentUser: context.currentUser,
+      activeRecipe: context.activeRecipe?.recipeOffer?.plan,
+      repliedTo: context.currentQuote,
       memoryProcessing: formatMemoryOperationContext(context),
       currentGroup: {
         name: context.group.name,

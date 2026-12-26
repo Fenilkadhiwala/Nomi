@@ -1,8 +1,9 @@
+import { useTheme } from "./ThemeProvider";
 import { groupIcon } from "./groupIcon";
 import { useState } from "react";
 import { View, ActivityIndicator, Pressable } from "react-native";
 import { Home, UserPlus, Mail, Plus, Check, Link2 } from "lucide-react-native";
-import { BuddyFace, Brand } from "./Art";
+import { BuddyFace, NomiFace } from "./Art";
 import { api } from "./api";
 import { inviteToken } from "./logic";
 import { useResource } from "./hooks";
@@ -18,8 +19,6 @@ import {
   Sheet,
   T,
   Tag,
-  c,
-  s,
   errorText,
 } from "./ui";
 export type Panel =
@@ -56,6 +55,8 @@ type Props = {
   refresh: () => void;
 };
 export function GroupPanel(p: Props) {
+  const { c, s } = useTheme();
+
   const { groups, group: g, members, user, open, close, select, panel } = p;
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
@@ -100,7 +101,7 @@ export function GroupPanel(p: Props) {
                 style={[
                   s.row,
                   {
-                    backgroundColor: i.id === g?.id ? c.lilac : c.white,
+                    backgroundColor: i.id === g?.id ? c.tint : c.surface,
                     borderRadius: 18,
                     padding: 15,
                   },
@@ -146,7 +147,11 @@ export function GroupPanel(p: Props) {
                 Add members
               </Btn>
             )}
-            <Entry start={<Brand />} label="Nomi" caption="Grocery assistant" />
+            <Entry
+              start={<NomiFace size={40} />}
+              label="Nomi"
+              caption="Grocery assistant"
+            />
             {members.map((m) => (
               <Entry
                 key={m.user_id}
@@ -323,6 +328,8 @@ function Members({
   refresh,
   open,
 }: Props & Task) {
+  const { s } = useTheme();
+
   const create = panel === "create";
   const [name, setName] = useState(""),
     [mail, setMail] = useState(""),
@@ -520,6 +527,8 @@ function Members({
   );
 }
 function Join({ invitation, run, busy, select, user }: Props & Task) {
+  const { s } = useTheme();
+
   const [url, setUrl] = useState(invitation ?? ""),
     [preview, set] = useState<Invitation>();
   const token = inviteToken(url);

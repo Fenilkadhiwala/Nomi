@@ -1,4 +1,6 @@
-import { ItemPlan, PlanPanel } from "./Planning";
+import { Groceries } from "./Art";
+import { useTheme } from "./ThemeProvider";
+import { Owners, PlanPanel } from "./Planning";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   View,
@@ -31,8 +33,6 @@ import {
 } from "./shared/expense.service";
 import type { PendingProduct, PendingProductGroup } from "./shared/types";
 import {
-  s,
-  c,
   Btn,
   Hint,
   Tag,
@@ -141,6 +141,8 @@ export function Thumbnail({
   url?: string | null;
   size?: number;
 }) {
+  const { c } = useTheme();
+
   const [bad, setBad] = useState(""),
     [art, setArt] = useState("");
   const photo = url?.startsWith("https://") && bad !== url ? url : null;
@@ -162,7 +164,7 @@ export function Thumbnail({
         width: size,
         alignItems: "center",
         justifyContent: "center",
-        backgroundColor: c.white,
+        backgroundColor: c.surface,
         borderRadius: 12,
         overflow: "hidden",
       }}
@@ -197,6 +199,8 @@ function Product({
   onPick: () => void;
   editable: boolean;
 }) {
+  const { s } = useTheme();
+
   const [qty, change] = useState(choice?.quantity ?? 1),
     [added, setAdded] = useState(0);
   const name = [p.brand, p.name].filter(Boolean).join(" ");
@@ -251,17 +255,15 @@ export function Choices({
   choice: PendingProductGroup;
   shop: Controls;
 }) {
+  const { c, s } = useTheme();
+
   const [pick, set] = useState<number>();
   const chosen = choice.selectedProductId ?? pick,
     editable = canChoose(choice, shop.user) && !chosen;
   return (
     <View style={s.card}>
       <View style={s.between}>
-        <T
-          bold
-          color={c.indigo}
-          style={{ textTransform: "capitalize", flex: 1 }}
-        >
+        <T bold color={c.ink} style={{ textTransform: "capitalize", flex: 1 }}>
           {choice.itemHint}
         </T>
         {chosen ? (
@@ -311,6 +313,8 @@ export function Amount({
   value: number;
   strong?: boolean;
 }) {
+  const { c, s } = useTheme();
+
   return (
     <View style={s.between}>
       <T style={s.fill} bold={strong}>
@@ -336,6 +340,8 @@ export function BasketPreview({
   review?: boolean;
   fee?: number;
 }) {
+  const { c, s } = useTheme();
+
   let summary;
   if (review) {
     try {
@@ -391,7 +397,15 @@ export function BasketPreview({
     </View>
   );
 }
-function Catalog({ shop, close }: { shop: Controls; close: () => void }) {
+export function Catalog({
+  shop,
+  close,
+}: {
+  shop: Controls;
+  close: () => void;
+}) {
+  const { s } = useTheme();
+
   const [query, setQuery] = useState(""),
     [result, setResult] = useState<{
       query: string;
@@ -450,6 +464,8 @@ function Catalog({ shop, close }: { shop: Controls; close: () => void }) {
   );
 }
 export function Cart({ shop, go }: { shop: Controls; go: (t: Tab) => void }) {
+  const { c, s } = useTheme();
+
   const [panel, open] = useState<"clear" | "search">();
   const { state, busy, refresh, run, user } = shop;
   if (!state) return <ActivityIndicator color={c.blue} />;
@@ -470,13 +486,14 @@ export function Cart({ shop, go }: { shop: Controls; go: (t: Tab) => void }) {
             icon={Search}
             label="Find groceries"
             onPress={() => open("search")}
-            bg={c.lilac}
+            bg={c.tint}
             color={c.blue}
           />
         </View>
-        <PlanPanel shop={shop} />
+
         {!basket.lines.length ? (
           <>
+            <Groceries height={118} />
             <Empty
               icon={ShoppingBag}
               title="Your cart is empty"
@@ -525,10 +542,16 @@ export function Cart({ shop, go }: { shop: Controls; go: (t: Tab) => void }) {
                       />
                     )}
                   </View>
-                  {l.consent && <ItemPlan key={version} shop={shop} line={l} />}
+                  <Owners
+                    key={version}
+                    shop={shop}
+                    line={l}
+                    disabled={busy || frozen || !!l.consent?.quote}
+                  />
                 </View>
               );
             })}
+            <PlanPanel shop={shop} />
             <Btn
               tone="danger"
               small
@@ -546,7 +569,7 @@ export function Cart({ shop, go }: { shop: Controls; go: (t: Tab) => void }) {
             s.between,
             {
               padding: 15,
-              backgroundColor: c.white,
+              backgroundColor: c.surface,
               borderTopWidth: 1,
               borderColor: c.line,
             },

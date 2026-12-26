@@ -65,7 +65,10 @@ export const GraphState = Annotation.Root({
   } | null>(),
   quotedTerm: Annotation<string | null>(),
   repeat: Annotation<{
-    items: { itemHint: string; quantity: number }[];
+    items: { itemHint: string; quantity: number; shared?:boolean;memberIds?:number[] }[];
+    shared?: boolean;
+    memberIds?: number[];
+    picks?: {item_index:number; id:number; name:string; price_cents:number}[];
     pick?: { id: number; name: string; price_cents: number };
   } | null>(),
   shareCard: Annotation<import("../../services/share-card").ShareCard | null>(),

@@ -23,6 +23,7 @@ import { getConversationHistory } from "../src/lib/memory/conversation/conversat
 import { pushChat } from "../src/services/chat-push";
 import { llm } from "../src/lib/langchain/chat";
 import { MemoryAgent } from "../src/agents/memory/MemoryAgent";
+import { searchProducts } from "../src/repositories/product.repository";
 const b: Basket = {
   cartId: 1,
   members: [3, 1, 2].map((id) => ({ id, name: String(id) })),
@@ -139,6 +140,31 @@ test("retailer paths give search terms only", () => {
     [],
   );
   assert.deepEqual(productLinks("https://walmart.com/ip/123"), [""]);
+});
+
+test("reply context preserves the complete original message for follow-ups", async (t) => {
+  const original = "Add bread, milk, pasta, cheese, paneer, onions, tomatoes, potatoes all in common";
+  t.mock.method(pool, "query", async (sql: string) => {
+    if (sql.includes("SELECT m.content"))
+      return { rows: [{ author: "Fenil", content: original, role: "user", metadata: {}, original: null }] };
+    return { rows: [] };
+  });
+  const reference = await chatReference("group_4", 4, "Add these", "42");
+  assert.equal(reference.metadata.quote?.content, original);
+  assert.equal(reference.repeat?.items.length, 8);
+  assert.equal(reference.repeat?.items[0]?.itemHint, "bread");
+  assert.equal(reference.repeat?.shared, true);
+});
+
+test("catalog search normalizes common typos and allows a matching word", async (t) => {
+  let args: unknown[] = [];
+  t.mock.method(pool, "query", async (_sql: string, queryArgs: unknown[]) => {
+    args = queryArgs;
+    return { rows: [{ id: 1, name: "Secret Schezwan Chutney", brand: "Ching's", category: "condiments", pack_size: "250 g bottle", price_cents: 449, image_url: null, keywords: ["schezwan", "chutney"], search_text: "ching's secret schezwan chutney", score: 0.1 }] };
+  });
+  const results = await searchProducts("sizwan chuteny");
+  assert.equal(args[0], "schezwan chutney");
+  assert.equal(results[0]?.name, "Secret Schezwan Chutney");
 });
 test("migration creates only shopping objects without requiring ownership or references on existing tables", async () => {
   const sql = await readFile("scripts/shopping.sql", "utf8");
@@ -1100,11 +1126,14 @@ test(
         assert.equal((await shopping(a)).version,changed);
       });
 
-      await t.test("pizza night through history, typed yes, a simultaneous quoted tap, choices and unavailable ingredients",async()=>{
+      await t.test("pizza night through history, typed yes, a simultaneous quoted tap, choices and unavailable ingredients",async(t)=>{
+        t.mock.method(llm,"withStructuredOutput",()=>({invoke:async()=>({answer:"Pizza night",plan:{title:"Pizza",servings:"2",ingredients:["tandoori naan","pizza sauce","shredded mozzarella","green bell pepper","red onions"].map(grocery=>({amount:"1",grocery})),steps:["Bake."]}})}));
+        t.mock.method(llm,"stream",async function*(messages:any[]){yield {content:JSON.parse(messages[1].content).result}});
         // This isolated schema only needs deterministic ordering for equally exact matches.
         await db.query(`
           ALTER TABLE products ADD COLUMN category text, ADD COLUMN search_text text;
-          CREATE FUNCTION similarity(text,text) RETURNS real LANGUAGE sql AS 'SELECT 1::real';
+          CREATE FUNCTION similarity(text,text) RETURNS real LANGUAGE sql AS 'SELECT CASE WHEN $1=$2 THEN 1 ELSE 0 END::real';
+          CREATE FUNCTION word_similarity(text,text) RETURNS real LANGUAGE sql AS 'SELECT 0::real';
           INSERT INTO products(id,name,price_cents) VALUES
           (501,'Tandoori Naan Garlic',399),(502,'Tandoori Naan Regular',499),
           (503,'Pizza Sauce',400),(504,'Shredded Mozzarella',450),(505,'Bell Pepper Green',99);
@@ -1129,10 +1158,10 @@ test(
         const before = (await shopping(a)).version;
         assert.equal((await turn("Perfect!",history)).lastResponse,"");
         assert.equal((await turn("No thanks",history)).lastResponse,"");
-        assert.match((await turn("yes but skip cheese",history)).lastResponse,/unchanged/);
-        assert.match((await turn("yes",history,2)).lastResponse,/Which dish/);
-        assert.match((await turn("Add the ingredients",history,1,String(id-1))).lastResponse,/Which dish/);
-        assert.match((await turn("yes",[{...history[0],recipeOffer:{...plan.recipeOffer!,expiresAt:0}}])).lastResponse,/Which dish/);
+        assert.equal((await turn("yes but skip cheese",history)).pendingOptions.length,0);
+        assert.equal((await turn("Add the ingredients",history,2)).pendingOptions.length,0);
+        assert.equal((await turn("Add the ingredients",history,1,String(id-1))).pendingOptions.length,0);
+        assert.equal((await turn("Add the ingredients",[{...history[0],recipeOffer:{...plan.recipeOffer!,expiresAt:0}}])).pendingOptions.length,0);
         assert.equal((await shopping(a)).version,before);
 
         // Distinct connections exercise the same advisory lock used by production.

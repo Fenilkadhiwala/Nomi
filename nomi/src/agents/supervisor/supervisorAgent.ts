@@ -218,7 +218,7 @@ MEMORY ROUTING RULES:
       });
     if (!response)
       return {
-        response: "I couldn’t process that request. Could you try again?",
+        response: await streamOutcome({ kind: "notice", result: "Routing unavailable. No action taken." }, onChunk),
         pendingOptions,
       };
 
@@ -408,7 +408,7 @@ MEMORY ROUTING RULES:
           content: [
             supervisorAgentFinalResponsePrompt,
             conversationContextInstructions,
-            "Answer in the user’s language, like a helpful roommate. No tools ran this turn. Never promise a split. For unresolved cart sharing requests ask for the product and full member names. Never imply a cart change, payment, order, or memory change. Use recent context only when relevant, and avoid repeating previous replies.",
+            "Answer in the user’s language, like a helpful roommate. No tools ran this turn. Never promise a split. Use the quoted message, recent turns and active recipe to resolve references. Ask only for details still ambiguous. Never imply a cart change, payment, order, or memory change. Use recent context only when relevant, and avoid repeating previous replies.",
           ].join("\n\n"),
         },
         { role: "user", content: JSON.stringify(finalPayload) },
@@ -419,7 +419,7 @@ MEMORY ROUTING RULES:
         "Conversation response unavailable",
         error instanceof Error ? error.name : "unknown",
       );
-      return "I couldn’t respond just now. Please try that message once more.";
+      throw error;
     });
     return { response: finalResponse, pendingOptions: updatedPendingOptions };
   }

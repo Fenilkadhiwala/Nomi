@@ -76,6 +76,10 @@ export const builder = new StateGraph(GraphState)
     if (addressesHousemate(message)) return "classify_target";
     if (productLinks(message).length) return "links";
     if (recipeTurn(message)) return "recipe";
+    // Natural grocery additions can contain words such as “common” and
+    // “for”, which the split parser also understands. Resolve additions first
+    // so they stay scoped to the new items instead of becoming cart edits.
+    if (freshAdd(message) && !cartEdit(message)) return "command";
     if (consentRequest(message)) return "command";
     if (checkoutCommand(message)) return "checkout";
     if (
@@ -85,11 +89,7 @@ export const builder = new StateGraph(GraphState)
     )
       return "cart_edit";
     if (groceryList(message)) return "catalog_term";
-    if (
-      clearCartRequest(message) ||
-      commonRemoval(message) ||
-      freshAdd(message)
-    )
+    if (clearCartRequest(message) || commonRemoval(message))
       return "command";
     if (browseTerm(message) || standaloneTerm(message)) return "catalog_term";
     return "classify_target";

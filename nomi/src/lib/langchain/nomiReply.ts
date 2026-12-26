@@ -1,3 +1,4 @@
+import { responseStreamContext } from "./responseStreamContext";
 import type { ConversationContext } from "../memory/types";
 import type { PendingProductGroup } from "../graph/state";
 import { choiceCaption } from "../graph/productChoices";
@@ -164,7 +165,9 @@ export async function streamOutcome(
   const fallback =
     result || "Choose " + cards!.map((c) => c.item).join(" and ") + " below.";
   const payload = { ...outcome, separateRecordFollows: record };
+  const strict = responseStreamContext.getStore()?.generatedOnly;
   const buffered =
+    strict ||
     record ||
     kind !== "shopping" ||
     /[$#]|\b(?:failed|cannot|couldn.t|unable|unknown)\b/i.test(result);
@@ -207,6 +210,23 @@ export async function streamOutcome(
       "Nomi response unavailable",
       error instanceof Error ? error.name : "unknown",
     );
+  }
+  if (strict && !valid(answer, outcome, record)) {
+    answer = await generate(
+      [
+        {
+          role: "system",
+          content:
+            voice +
+            " Write one concise sentence from the verified outcome. Omit prices, names, numbers and any unverified changes.",
+        },
+        { role: "user", content: JSON.stringify(payload) },
+      ],
+      undefined,
+      AbortSignal.timeout(7000),
+    );
+    if (!valid(answer, outcome, record))
+      throw Error("No verified model response");
   }
   const content = valid(answer, outcome, record)
     ? answer + (record ? "\n\n" + result : "")

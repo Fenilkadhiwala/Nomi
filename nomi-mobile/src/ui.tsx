@@ -1,3 +1,4 @@
+import { useTheme } from "./ThemeProvider";
 import { useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
@@ -17,6 +18,9 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
+  Monitor,
+  Sun,
+  Moon,
   X,
   Minus,
   Plus,
@@ -25,69 +29,15 @@ import {
   ChevronRight,
   type LucideIcon,
 } from "lucide-react-native";
-export const c = {
-  ink: "#21213A",
-  sub: "#68677C",
-  paper: "#FCFAF6",
-  white: "#FFFFFF",
-  line: "#E6E2DC",
-  blue: "#3937AF",
-  indigo: "#292572",
-  lilac: "#EFEDFF",
-  pink: "#FFE2D7",
-  red: "#B43520",
-  yellow: "#FFCF62",
-  orange: "#FA714D",
-  muted: "#F2EFEA",
-};
-export const font = { text: "DM", bold: "DMBold", title: "Fraunces" };
-export const s = StyleSheet.create({
-  fill: { flex: 1 },
-  row: { flexDirection: "row", alignItems: "center", gap: 10 },
-  between: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 10,
-  },
-  wrap: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    flexWrap: "wrap",
-  },
-  page: { padding: 18, paddingBottom: 36, gap: 16 },
-  stack: { gap: 12 },
-  card: {
-    backgroundColor: c.white,
-    borderRadius: 20,
-    borderColor: c.line,
-    borderWidth: 1,
-    padding: 15,
-    gap: 12,
-  },
-  rule: { height: StyleSheet.hairlineWidth, backgroundColor: c.line },
-  field: {
-    fontFamily: font.text,
-    backgroundColor: c.white,
-    color: c.ink,
-    borderWidth: 1,
-    borderColor: "#DAD6D3",
-    fontSize: 16,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    minHeight: 50,
-    paddingVertical: 11,
-  },
-});
 export function T({
   children,
-  size = 15,
-  color = c.ink,
+  size = 16,
+  color,
   bold,
   display,
   style,
   lines,
+  adjustsFontSizeToFit,
 }: {
   children: ReactNode;
   size?: number;
@@ -96,17 +46,21 @@ export function T({
   display?: boolean;
   style?: TextStyle;
   lines?: number;
+  adjustsFontSizeToFit?: boolean;
 }) {
+  const { c } = useTheme();
+
   return (
     <Text
       numberOfLines={lines}
+      adjustsFontSizeToFit={adjustsFontSizeToFit}
       style={[
         {
-          color,
+          color: color ?? c.ink,
           fontSize: size,
           lineHeight: Math.ceil(size * (display ? 1.14 : 1.37)),
-          fontFamily: display ? font.title : bold ? font.bold : font.text,
-          letterSpacing: display ? -0.8 : 0,
+          fontWeight: display ? "700" : bold ? "600" : "400",
+          letterSpacing: display ? -0.7 : size > 14 ? -0.2 : 0,
         },
         style,
       ]}
@@ -117,12 +71,14 @@ export function T({
 }
 export function Title({ children }: { children: ReactNode }) {
   return (
-    <T display size={32}>
+    <T display size={29}>
       {children}
     </T>
   );
 }
 export function Hint({ children }: { children: ReactNode }) {
+  const { c } = useTheme();
+
   return (
     <T size={13} color={c.sub}>
       {children}
@@ -130,22 +86,21 @@ export function Hint({ children }: { children: ReactNode }) {
   );
 }
 export function Tag({ children }: { children: ReactNode }) {
+  const { c } = useTheme();
+
   return (
-    <T
-      size={11}
-      bold
-      color={c.blue}
-      style={{ letterSpacing: 1.25, textTransform: "uppercase" }}
-    >
+    <T size={14} bold color={c.sub}>
       {children}
     </T>
   );
 }
 export function ErrorText({ message }: { message?: string }) {
+  const { c } = useTheme();
+
   return message ? (
     <View
       accessibilityRole="alert"
-      style={{ backgroundColor: c.pink, borderRadius: 12, padding: 12 }}
+      style={{ backgroundColor: c.danger, borderRadius: 12, padding: 12 }}
     >
       <T size={14} color={c.red}>
         {message}
@@ -168,18 +123,19 @@ export function Btn({
   children: string;
   onPress: () => void;
   disabled?: boolean;
-  tone?: "main" | "soft" | "plain" | "danger" | "warm";
+  tone?: "main" | "soft" | "plain" | "danger";
   icon?: LucideIcon;
   busy?: boolean;
   style?: ViewStyle;
   small?: boolean;
 }) {
+  const { c, s } = useTheme();
+
   const color = {
-    main: c.white,
-    soft: c.blue,
+    main: c.onAction,
+    soft: c.ink,
     plain: c.blue,
     danger: c.red,
-    warm: c.ink,
   }[tone];
   return (
     <Pressable
@@ -192,14 +148,13 @@ export function Btn({
         {
           minHeight: small ? 44 : 52,
           paddingHorizontal: small ? 12 : 17,
-          borderRadius: 15,
+          borderRadius: 30,
           justifyContent: "center",
           backgroundColor: {
-            main: c.blue,
-            soft: c.lilac,
+            main: c.action,
+            soft: c.muted,
             plain: "transparent",
-            danger: c.pink,
-            warm: c.yellow,
+            danger: c.danger,
           }[tone],
           opacity: disabled ? 0.46 : pressed ? 0.75 : 1,
         },
@@ -228,32 +183,37 @@ export function Tool({
   onPress,
   disabled,
   bg = "transparent",
-  color = c.ink,
+  size = 44,
+  color,
 }: {
   icon: LucideIcon;
   label: string;
   onPress: () => void;
   disabled?: boolean;
   bg?: string;
+  size?: number;
   color?: string;
 }) {
+  const { c } = useTheme();
+
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={onPress}
+      hitSlop={Math.max(0, (44 - size) / 2)}
       disabled={disabled}
       style={({ pressed }) => ({
-        width: 44,
-        height: 44,
-        borderRadius: 22,
+        width: size,
+        height: size,
+        borderRadius: size / 2,
         backgroundColor: bg,
         alignItems: "center",
         justifyContent: "center",
         opacity: disabled ? 0.4 : pressed ? 0.6 : 1,
       })}
     >
-      <Icon size={21} color={color} />
+      <Icon size={21} color={color ?? c.ink} />
     </Pressable>
   );
 }
@@ -263,6 +223,8 @@ export function Field({
   style,
   ...props
 }: TextInputProps & { label: string }) {
+  const { c, s, scheme } = useTheme();
+
   const [show, set] = useState(false),
     [focus, setFocus] = useState(false);
   return (
@@ -273,7 +235,8 @@ export function Field({
       <View>
         <TextInput
           accessibilityLabel={label}
-          placeholderTextColor="#87849A"
+          placeholderTextColor={c.sub}
+          keyboardAppearance={scheme}
           selectionColor={c.blue}
           onFocus={() => setFocus(true)}
           onBlur={() => setFocus(false)}
@@ -308,6 +271,8 @@ export function Toggle({
   value: boolean;
   onChange: (b: boolean) => void;
 }) {
+  const { c, s } = useTheme();
+
   return (
     <View style={[s.row, { minHeight: 44 }]}>
       <T style={s.fill} size={14}>
@@ -317,7 +282,7 @@ export function Toggle({
         accessibilityLabel={label}
         value={value}
         onValueChange={onChange}
-        trackColor={{ true: c.blue }}
+        trackColor={{ true: c.action }}
       />
     </View>
   );
@@ -331,6 +296,8 @@ export function Pick({
   active: boolean;
   onPress: () => void;
 }) {
+  const { c } = useTheme();
+
   return (
     <Pressable
       accessibilityRole="button"
@@ -338,13 +305,13 @@ export function Pick({
       onPress={onPress}
       style={{
         paddingHorizontal: 14,
-        borderRadius: 13,
+        borderRadius: 24,
         minHeight: 44,
         justifyContent: "center",
-        backgroundColor: active ? c.ink : c.muted,
+        backgroundColor: active ? c.tint : c.muted,
       }}
     >
-      <T color={active ? c.white : c.ink} size={14} bold>
+      <T color={active ? c.blue : c.ink} size={14} bold>
         {label}
       </T>
     </Pressable>
@@ -361,9 +328,11 @@ export function Counter({
   disabled?: boolean;
   name: string;
 }) {
+  const { c, s } = useTheme();
+
   return (
     <View
-      style={[s.row, { gap: 0, borderRadius: 15, backgroundColor: c.muted }]}
+      style={[s.row, { gap: 0, borderRadius: 30, backgroundColor: c.muted }]}
     >
       <Tool
         icon={Minus}
@@ -396,6 +365,8 @@ export function Entry({
   end?: ReactNode;
   onPress?: () => void;
 }) {
+  const { c, s } = useTheme();
+
   return (
     <Pressable
       accessibilityRole={onPress ? "button" : undefined}
@@ -425,6 +396,8 @@ export function Sheet({
   children: ReactNode;
   close: () => void;
 }) {
+  const { c, s } = useTheme();
+
   const inset = useSafeAreaInsets();
   return (
     <Modal
@@ -439,7 +412,7 @@ export function Sheet({
         style={{
           flex: 1,
           justifyContent: "flex-end",
-          backgroundColor: "#11112969",
+          backgroundColor: c.scrim,
           paddingTop: inset.top + 18,
         }}
       >
@@ -461,7 +434,7 @@ export function Sheet({
           }}
         >
           <View style={[s.between, { paddingTop: 14, paddingHorizontal: 20 }]}>
-            <T display size={25} style={s.fill}>
+            <T display size={22} style={s.fill}>
               {title}
             </T>
             <Tool icon={X} label="Close" onPress={close} bg={c.muted} />
@@ -486,6 +459,8 @@ export function Empty({
   title: string;
   copy: string;
 }) {
+  const { c } = useTheme();
+
   return (
     <View
       style={{
@@ -502,6 +477,65 @@ export function Empty({
       <T size={14} color={c.sub} style={{ textAlign: "center" }}>
         {copy}
       </T>
+    </View>
+  );
+}
+
+const modes = [
+  { id: "system", title: "System", icon: Monitor },
+  { id: "white", title: "White", icon: Sun },
+  { id: "dark", title: "Dark", icon: Moon },
+] as const;
+
+export function ThemePicker() {
+  const { c, s, mode, selectMode, saveFailed } = useTheme();
+
+  return (
+    <View style={{ gap: 9 }}>
+      <T bold>Appearance</T>
+      <View
+        accessibilityRole="radiogroup"
+        accessibilityLabel="Appearance"
+        style={[s.row, { gap: 8 }]}
+      >
+        {modes.map(({ id, title, icon: Icon }) => {
+          const selected = mode === id;
+          return (
+            <Pressable
+              key={id}
+              accessibilityRole="radio"
+              accessibilityLabel={id === "system" ? "System default" : title}
+              accessibilityState={{ checked: selected }}
+              onPress={() => selectMode(id)}
+              style={({ pressed }) => [
+                s.row,
+                {
+                  flex: 1,
+                  minHeight: 44,
+                  flexDirection: "column",
+                  gap: 7,
+                  paddingVertical: 13,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  borderRadius: 16,
+                  backgroundColor: selected ? c.tint : c.surface,
+                  borderWidth: 1.5,
+                  borderColor: selected ? c.blue : c.line,
+                  opacity: pressed ? 0.65 : 1,
+                },
+              ]}
+            >
+              <Icon size={22} color={selected ? c.blue : c.sub} />
+              <T size={14} bold={selected} color={selected ? c.ink : c.sub}>
+                {title}
+              </T>
+            </Pressable>
+          );
+        })}
+      </View>
+      {saveFailed && (
+        <ErrorText message="Appearance changed for this session. Your device could not save the setting." />
+      )}
     </View>
   );
 }

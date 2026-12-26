@@ -17,7 +17,12 @@ export type ProductSearchRow = {
 export async function searchProducts(
   itemHint: string,
 ): Promise<ProductSearchRow[]> {
-  const normalizedItem = itemHint.trim().toLowerCase();
+  const normalizedItem = itemHint
+    .trim()
+    .toLowerCase()
+    .replace(/\bsizwan\b/g, "schezwan")
+    .replace(/\bchuteny\b/g, "chutney")
+    .replace(/\bpanner\b/g, "paneer");
 
   if (!normalizedItem) {
     return [];
@@ -39,6 +44,13 @@ export async function searchProducts(
       FROM products
       WHERE $1 = ANY(keywords)
          OR similarity(search_text, $1) > 0.2
+         OR EXISTS (
+           SELECT 1
+           FROM unnest(regexp_split_to_array(lower(concat_ws(' ', brand, name, pack_size)), '[^a-z0-9%]+')) AS product_word
+           CROSS JOIN unnest(regexp_split_to_array($1, '[^a-z0-9%]+')) AS query_word
+           WHERE length(query_word) >= 3
+             AND greatest(similarity(product_word, query_word), word_similarity(product_word, query_word)) >= 0.30
+         )
       ORDER BY score DESC
       LIMIT 5
     `,

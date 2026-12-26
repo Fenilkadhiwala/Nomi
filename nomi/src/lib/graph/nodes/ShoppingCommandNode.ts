@@ -1,3 +1,4 @@
+import { planAdd } from "@/src/services/plan-add";
 import { pool } from "@/src/lib/db/pool";
 import { lookupCatalogTerm } from "@/src/repositories/product.repository";
 import { requireConversationContext } from "@/src/lib/memory/conversationContext";
@@ -8,7 +9,6 @@ import {
   commonRemoval,
   clearCartRequest,
   learnedPick,
-  parseAdd,
   consentRequest,
 } from "@/src/services/shopping-intent";
 
@@ -93,8 +93,16 @@ export async function shoppingCommandNode(
         lastResponse: "Choose a positive maximum price.",
       };
     const command = state.repeat
-      ? { items: state.repeat.items, shared: undefined, memberIds: undefined }
-      : parseAdd(request?.text ?? state.message, group.members, ctx.userId);
+      ? {
+          items: state.repeat.items,
+          shared: state.repeat.shared,
+          memberIds: state.repeat.memberIds,
+        }
+      : await planAdd(
+          request?.text ?? state.message,
+          group.members,
+          ctx.userId,
+        );
     if (!command && request)
       return {
         pendingOptions,
@@ -105,17 +113,29 @@ export async function shoppingCommandNode(
     if (!command) return { lastResponse: "", pendingOptions };
     if ("error" in command)
       return { lastResponse: command.error, pendingOptions };
-    const { shared, memberIds } = command;
-    const suffix = memberIds
-      ? " · " +
-        group.members
-          .filter((m) => memberIds.includes(m.id))
-          .map((m) => m.name)
-          .join(", ")
-      : shared
-        ? " · Everyone"
-        : "";
-    for (const [itemIndex, { itemHint, quantity }] of command.items.entries()) {
+    const items: {
+      itemHint: string;
+      quantity: number;
+      shared?: boolean;
+      memberIds?: number[];
+    }[] = command.items;
+    for (const [itemIndex, item] of items.entries()) {
+      const {
+        itemHint,
+        quantity,
+        shared = command.shared,
+        memberIds = command.memberIds,
+      } = item;
+      const suffix = memberIds
+        ? " · " +
+          group.members
+            .filter((m) => memberIds.includes(m.id))
+            .map((m) => m.name)
+            .join(", ")
+        : shared
+          ? " · Everyone"
+          : "";
+
       const preference = resolvePreference({
         itemHint,
         userMemories,
@@ -126,8 +146,11 @@ export async function shoppingCommandNode(
         limits?.rule === "lactose-free" && !/lactose/i.test(itemHint)
           ? "lactose free " + itemHint
           : preference.resolvedItemHint.toLowerCase();
-      let products: PendingProductGroup["products"] = state.repeat?.pick
-        ? [{ ...state.repeat.pick, brand: null }]
+      const selected =
+        state.repeat?.pick ??
+        state.repeat?.picks?.find((p) => p.item_index === itemIndex);
+      let products: PendingProductGroup["products"] = selected
+        ? [{ ...selected, brand: null }]
         : await lookupCatalogTerm(term, true);
       if (limits?.rule === "lactose-free")
         products = products.filter((p) => /\blactose[ -]free\b/i.test(p.name));
@@ -152,6 +175,20 @@ export async function shoppingCommandNode(
             ? products[0]
             : products.find((p) => p.id === preferred);
       if (product) {
+        if (
+          state.repeat &&
+          (await shopping(ctx)).basket.lines.some(
+            (line) =>
+              line.owner === ctx.userId && line.productId === product.id,
+          )
+        ) {
+          notices.push(
+            "Already in your cart: **" +
+              [product.brand, product.name].filter(Boolean).join(" ") +
+              ".",
+          );
+          continue;
+        }
         await shopping(ctx, {
           kind: "add",
           product: product.id,
@@ -193,7 +230,6 @@ export async function shoppingCommandNode(
       notices.push(
         "Choose " +
           (pendingOptions.length === 1 ? "a product" : "one per item") +
-          suffix +
           ".",
       );
   } catch (error) {

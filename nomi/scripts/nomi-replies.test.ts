@@ -70,9 +70,9 @@ test("acknowledgements never search, select an old option or change a split", as
   assert.deepEqual(parseAdd("Perfect, please add milk",[],7),parseAdd("add milk",[],7));
 });
 
-test("pizza prompts produce an actionable, private offer without a model or cart call", async (t) => {
+test("pizza prompts produce an actionable, private offer from the model without a cart call", async (t) => {
   const graph = builder.compile();
-  const writer = t.mock.method(llm, "withStructuredOutput", () => assert.fail("unexpected planning call"));
+  const writer = t.mock.method(llm, "withStructuredOutput", () => ({invoke:async()=>({answer:"Pizza night · Serves 4. Shall I add the ingredients to your cart?",plan:{title:"Pizza",servings:"4",ingredients:[{amount:"1 jar",grocery:"pizza sauce"}],steps:["Bake."]}})}));
   const query = t.mock.method(pool, "query", () => assert.fail("unexpected lookup"));
   for (const message of ["Plan pizza night", "Nomi plan pizza tonight", "Naomi plan pizza night", "@Nomi, plan a pizza night for 4 people!"]) {
     const result = await conversationContextStorage.run({...ctx,conversationHistory:[]}, () =>
@@ -85,7 +85,7 @@ test("pizza prompts produce an actionable, private offer without a model or cart
     assert.ok(result.recipeOffer!.expiresAt>Date.now());
     assert.deepEqual(result.pendingOptions,[]);
   }
-  assert.equal(writer.mock.callCount()+query.mock.callCount(),0);
+  assert.equal(writer.mock.callCount(),4);
 });
 
 test("the recipe request and permission to buy ingredients are separate", () => {
@@ -101,11 +101,50 @@ test("the recipe request and permission to buy ingredients are separate", () => 
   }
 });
 
+test("natural compound grocery requests preserve every item and common ownership", () => {
+  const parsed = parseAdd(
+    "Want to add breads, milks, pasta, cheese, panner, onions, tomatoes, potatoes all in common",
+    [],
+    7,
+  );
+  assert.ok(parsed && !('error' in parsed));
+  assert.deepEqual(parsed?.items.map((item) => item.itemHint), [
+    "bread", "milk", "pasta", "cheese", "paneer", "onions", "tomatoes", "potatoes",
+  ]);
+  assert.equal(parsed?.shared, true);
+});
+
+test("an active recipe survives an intervening conversational answer", () => {
+  const recipe = {
+    id: 41,
+    senderId: "99",
+    senderName: "Nomi",
+    role: "assistant" as const,
+    content: "Chicken sandwich recipe",
+    createdAt: "",
+    recipeOffer: {
+      userId: 7,
+      groceries: ["bread", "chicken"],
+      expiresAt: Date.now() + 60_000,
+    },
+  };
+  const context = {
+    ...ctx,
+    conversationHistory: [
+      recipe,
+      { ...recipe, id: 42, recipeOffer: undefined, content: "Yes, American cheese works." },
+    ],
+  } as ConversationContext;
+  conversationContextStorage.run(context,()=>{
+  assert.equal(recipeTurn("Perfect, add all ingredients."), true);
+  assert.equal(recipeTurn("Can I put American cheese inside?"), true);});
+});
+
 test("a dietary request keeps its custom plan, and an invalid model answer cannot become an add",async(t)=>{
   const graph = builder.compile();
   const shopping = t.mock.method(pool,"query",()=>assert.fail("unexpected cart change"));
   const recipe = {title:"Vegan pizza",servings:"2",ingredients:[{grocery:"zucchini",amount:"1"}],steps:["Slice and bake."]};
-  const responses = [recipe,recipe,{ingredients:[]}];
+  const responses = [{answer:"Vegan pizza",plan:recipe},{answer:"Vegan pizza",plan:recipe},{ingredients:[]}];
   t.mock.method(llm,"withStructuredOutput",()=>({invoke:async()=>responses.shift()}));
   const send = (message:string) => conversationContextStorage.run({...ctx,conversationHistory:[]},()=>graph.invoke({
     message,groupId:4,senderId:"7",lastResponse:"",
@@ -116,8 +155,7 @@ test("a dietary request keeps its custom plan, and an invalid model answer canno
   const readOnly = await send("Plan vegan pizza night but don't add anything");
   assert.equal(readOnly.recipeOffer,null);
   assert.doesNotMatch(readOnly.lastResponse,/add the ingredients/);
-  const invalid = await send("Plan vegan pizza night and add everything");
-  assert.match(invalid.lastResponse,/cart hasn’t changed/);
+  await assert.rejects(send("Plan vegan pizza night and add everything"));
   assert.equal(shopping.mock.callCount(),0);
 });
 
@@ -203,14 +241,14 @@ test("thanks after a split is isolated from prior requests, checkout, and memory
     "",
   );
   assert.equal(writer.mock.callCount(), 2);
-  assert.equal((await send("Thanks Nomi 🙏", "user")).lastResponse, "You're welcome, Fenil!");
+  assert.equal((await send("Thanks Nomi 🙏", "user")).lastResponse, "");
   assert.equal(writer.mock.callCount(), 4);
-  assert.equal(chunks.join(""), "Happy to help!You're welcome, Fenil!");
+  assert.equal(chunks.join(""), "Happy to help!");
   writer.mock.mockImplementation(async () => { throw Error("provider unavailable"); });
   for (const text of ["Perfect thanks", "Thanks Nomi"]) {
     chunks.length = 0;
     const reply = await send(text);
-    assert.equal(reply.lastResponse, "You're welcome, Fenil!");
+    assert.equal(reply.lastResponse, "");
     assert.equal(chunks.join(""), reply.lastResponse);
   }
   assert.equal(connect.mock.callCount(), 0);
@@ -440,6 +478,29 @@ test("Common grocery lists reach catalog and LLM without household classificatio
       ["milk", 2, true],
     ],
   );
+});
+
+test("natural all-in-common lists enter the catalog workflow", async (t) => {
+  t.mock.method(pool, "query", async (sql: string) => ({
+    rows: sql.includes("nomi_product_picks")
+      ? []
+      : [{ ...card.products[0], id: 10 }, { ...card.products[0], id: 11 }],
+  }));
+  t.mock.method(llm, "stream", async function* () {
+    yield { content: "Choose the products you want." };
+  });
+  const result = await conversationContextStorage.run(
+    { ...ctx, conversationHistory: [] },
+    () => builder.compile().invoke({
+      message: "Want to add breads, milks, pasta, cheese, panner, onions, tomatoes, potatoes all in common",
+      senderId: "7",
+      groupId: 4,
+      lastResponse: "",
+    }),
+  );
+  assert.equal(result.pendingOptions.length, 8);
+  assert.ok(result.pendingOptions.every((option) => option.shared === true));
+  assert.ok(result.pendingOptions.some((option) => option.itemHint === "paneer"));
 });
 
 test("cooking advice streams the model answer without invoking shopping tools", async (t) => {

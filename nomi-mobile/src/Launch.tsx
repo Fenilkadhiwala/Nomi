@@ -1,9 +1,12 @@
+import { useTheme } from "./ThemeProvider";
 import { useEffect, useRef } from "react";
 import { AccessibilityInfo, Animated, View } from "react-native";
-import { Brand, Groceries } from "./Art";
-import { T, c, s } from "./ui";
+import { NomiFace } from "./Art";
+import { T } from "./ui";
 
 export function Launch() {
+  const { s } = useTheme();
+
   const progress = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     let alive = true;
@@ -34,7 +37,7 @@ export function Launch() {
     >
       <Animated.View
         style={{
-          width: "100%",
+          alignItems: "center",
           opacity: progress,
           transform: [
             {
@@ -46,15 +49,11 @@ export function Launch() {
           ],
         }}
       >
-        <Groceries height={150} />
-      </Animated.View>
-      <View style={s.row}>
-        <Brand size={48} />
-        <T display size={42} color={c.indigo}>
-          nomi.
+        <NomiFace size={108} />
+        <T display size={30}>
+          Nomi
         </T>
-      </View>
-      <T color={c.sub}>Shop together. Split the bill.</T>
+      </Animated.View>
     </View>
   );
 }

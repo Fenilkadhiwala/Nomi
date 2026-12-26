@@ -1,6 +1,18 @@
 # Nomi for iOS and Android
 
-Nomi uses React Native and Expo. The existing Next.js service handles sign-in, the catalog, AI chat, household permissions, checkout and the expense ledger. Mobile users and web users in the same environment share one account and one database. The app has native screens and a bottom tab bar for Chat, Cart, Orders and Expenses.
+Nomi uses React Native and Expo. The existing Next.js service handles sign-in, the catalog, AI chat, household permissions, checkout and the expense ledger. Mobile users and web users in the same environment share one account and one database. The app has native screens and a bottom tab bar for Chat, Cart, Ideas, Orders and Expenses.
+
+Open **Owners** under a cart item, select everyone or individual members, and tap **Save owners**. Review the estimated split under **Before checkout**.
+
+## Appearance and chat
+
+Open the top-right profile to choose **System**, **White** or **Dark**. System follows the phone by default. The choice is saved on this device across launches and account changes.
+
+Tap the top-left menu to change groups, or tap the name under Nomi to view members. Tap a bubble for the timestamp, Reply and Copy. Use **+** to search the catalog or type **@** to mention someone. The lightbulb opens meal ideas and prepares an editable request in Chat.
+
+In a native build, tap the microphone to dictate a draft on supported iOS and Android 13+ devices. The speech model for the phone’s locale must be installed. Only the microphone tap can request access. Audio persistence is disabled. Tap **Use text** to edit the transcript before sending. Expo Go and older Android builds keep the mention shortcut.
+
+The 1.0.2 runtime adds native appearance configuration and speech recognition. Install a fresh build before publishing updates for that runtime. Test System by changing the phone theme with a draft open. Check that White and Dark survive a restart. Test permission denial, cancel, backgrounding and editing a dictated request on a physical device.
 
 ## Run locally
 

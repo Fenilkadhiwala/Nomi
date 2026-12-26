@@ -91,9 +91,5 @@ export async function gratitudeNode(state: State): Promise<Partial<State>> {
   }
   // A failed writer is different from a message addressed to a housemate.
   // Never send an acknowledgment back through the action-taking agent.
-  const firstName = getConversationContext()?.currentUser.firstName;
-  const fallback = firstName && /^[\p{L}'’-]{1,30}$/u.test(firstName)
-    ? `You're welcome, ${firstName}!` : "You're welcome!";
-  await getResponseStreamCallback()?.(fallback);
-  return { ...empty, lastResponse: fallback };
+  return empty;
 }

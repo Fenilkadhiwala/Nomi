@@ -12,6 +12,10 @@ const transporter = nodemailer.createTransport({
   },
 });
 
+export async function sendResetCode(to:string,code:string){
+  await transporter.sendMail({from:process.env.SMTP_FROM,to,subject:"Reset your Nomi password",text:"Enter "+code+" in Nomi to reset your password. This code expires in 15 minutes. Never share it. If you didn't request it, ignore this email."});
+}
+
 interface InvitedGroup {
   name: string;
   isDefault: boolean;

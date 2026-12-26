@@ -1,3 +1,4 @@
+import { useTheme } from "./ThemeProvider";
 import { DeliveryPanel } from "./Planning";
 import { useState } from "react";
 import {
@@ -15,8 +16,6 @@ import {
   Download,
 } from "lucide-react-native";
 import {
-  c,
-  s,
   T,
   Tag,
   Hint,
@@ -43,6 +42,8 @@ import { api, origin } from "./api";
 
 type Props = { shop: Controls; go: (tab: Tab) => void };
 export function Checkout({ shop, go }: Props) {
+  const { c, s } = useTheme();
+
   const { state, user, busy, run } = shop;
   const [expanded, toggle] = useState(false);
   if (!state?.review) return null;
@@ -53,7 +54,7 @@ export function Checkout({ shop, go }: Props) {
     basket.members.find((m) => m.id === id)?.name;
   const first = r.phase === "review";
   return (
-    <View style={[s.card, { borderColor: "#BCB8EB" }]}>
+    <View style={s.card}>
       <Tag>
         {first
           ? "1 / Review"
@@ -73,7 +74,7 @@ export function Checkout({ shop, go }: Props) {
             icon={expanded ? ChevronUp : ChevronDown}
             label="Items and shares"
             onPress={() => toggle(!expanded)}
-            bg={c.lilac}
+            bg={c.tint}
           />
         )}
       </View>
@@ -116,6 +117,8 @@ export function Checkout({ shop, go }: Props) {
   );
 }
 function Approval({ shop: { state, user, busy, run } }: { shop: Controls }) {
+  const { c, s } = useTheme();
+
   const [method, choose] = useState<Method>(
       state?.stripeEnabled ? "stripe_test" : "card",
     ),
@@ -208,6 +211,8 @@ function Approval({ shop: { state, user, busy, run } }: { shop: Controls }) {
   );
 }
 export function Claims({ shop: { state, busy, run } }: { shop: Controls }) {
+  const { s } = useTheme();
+
   return (
     <>
       {state?.claims.map(({ order, member, cents, name }) => (
@@ -239,6 +244,8 @@ export function Claims({ shop: { state, busy, run } }: { shop: Controls }) {
   );
 }
 export function Pending({ shop, go }: Props) {
+  const { s } = useTheme();
+
   return (
     <>
       {shop.state?.orders
@@ -277,6 +284,8 @@ export function Order({
   open?: boolean;
   after?: () => void;
 }) {
+  const { c, s } = useTheme();
+
   const { busy, user, run } = shop;
   const [expanded, expand] = useState(open),
     [dialog, ask] = useState<Confirm>(),
@@ -586,6 +595,8 @@ export function Order({
   );
 }
 export function Orders({ shop, go }: Props) {
+  const { s } = useTheme();
+
   return (
     <ScrollView
       refreshControl={

@@ -6,7 +6,7 @@ import {
 } from "expo-glass-effect";
 import { AccessibilityInfo, Animated } from "react-native";
 import { Launch } from "./Launch";
-import { groupIcon } from "./groupIcon";
+import { ThemeProvider, useTheme } from "./ThemeProvider";
 import * as SecureStore from "expo-secure-store";
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
@@ -26,24 +26,22 @@ import {
   SafeAreaProvider,
   useSafeAreaInsets,
 } from "react-native-safe-area-context";
-import { useFonts } from "expo-font";
-import { DMSans_500Medium } from "@expo-google-fonts/dm-sans/500Medium";
-import { DMSans_700Bold } from "@expo-google-fonts/dm-sans/700Bold";
-import { Fraunces_600SemiBold } from "@expo-google-fonts/fraunces/600SemiBold";
 import {
   ChevronDown,
+  Lightbulb,
+  Equal,
   MessageCircle,
   ShoppingBasket,
   ReceiptText,
   Wallet,
   Home,
   Link2,
-  Users,
   LogOut,
   X,
 } from "lucide-react-native";
 import { Auth, BuddyEditor } from "./Account";
-import { BuddyFace, Brand, Groceries } from "./Art";
+import { BuddyFace, NomiFace } from "./Art";
+import { groupIcon } from "./groupIcon";
 import { GroupPanel, type Panel } from "./Groups";
 import { Chat } from "./Chat";
 import { useResource, useRefresh } from "./hooks";
@@ -54,9 +52,8 @@ import { api, forget, onExpired, restore } from "./api";
 import { inviteToken } from "./logic";
 import {
   T,
-  c,
-  s,
   Title,
+  ThemePicker,
   Tag,
   Hint,
   Btn,
@@ -68,6 +65,8 @@ import {
 import type { Buddy, Group, Person, Tab, Profile } from "./models";
 
 function Loader() {
+  const { c, s } = useTheme();
+
   return (
     <View
       style={[
@@ -75,22 +74,26 @@ function Loader() {
         { alignItems: "center", justifyContent: "center", gap: 20 },
       ]}
     >
-      <Brand size={78} />
+      <NomiFace size={70} />
       <ActivityIndicator color={c.blue} />
     </View>
   );
 }
 export default function App() {
+  return (
+    <ThemeProvider>
+      <NomiApp />
+    </ThemeProvider>
+  );
+}
+function NomiApp() {
+  const { c, s, scheme } = useTheme();
+
   const [launch, showLaunch] = useState(true);
   useEffect(() => {
     const timer = setTimeout(() => showLaunch(false), 1700);
     return () => clearTimeout(timer);
   }, []);
-  const [ready, fontError] = useFonts({
-    DM: DMSans_500Medium,
-    DMBold: DMSans_700Bold,
-    Fraunces: Fraunces_600SemiBold,
-  });
   const [account, set] = useState<{ profile: Profile; buddy: Buddy } | null>(),
     [invite, incoming] = useState<string>(),
     [error, fail] = useState("");
@@ -146,14 +149,12 @@ export default function App() {
   };
   return (
     <SafeAreaProvider>
-      <StatusBar style="dark" />
+      <StatusBar style={scheme === "dark" ? "light" : "dark"} />
       <SafeAreaView style={[s.fill, { backgroundColor: c.paper }]}>
         <View
           style={{ flex: 1, maxWidth: 740, width: "100%", alignSelf: "center" }}
         >
-          {!ready && !fontError ? (
-            <Loader />
-          ) : launch ? (
+          {launch ? (
             <Launch />
           ) : error ? (
             <View style={s.page}>
@@ -204,6 +205,8 @@ type HomeProps = {
   logout: () => void;
 };
 function HomeScreen(p: HomeProps) {
+  const { c, s } = useTheme();
+
   const insets = useSafeAreaInsets();
   const { data, error, loading, refresh } = useResource<{ groups: Group[] }>(
     "groups",
@@ -272,8 +275,9 @@ function HomeScreen(p: HomeProps) {
     return () => back.remove();
   }, [tab]);
   if (loading || !restored) return <Loader />;
-  const SymbolIcon = group && tab !== "Expenses" ? groupIcon(group) : null;
+
   const expenses = tab === "Expenses";
+  const GroupMark = group && !expenses ? groupIcon(group) : null;
   return (
     <KeyboardAvoidingView
       style={s.fill}
@@ -286,56 +290,92 @@ function HomeScreen(p: HomeProps) {
           s.between,
           {
             paddingHorizontal: 16,
-            minHeight: 68,
-            borderBottomWidth: 1,
-            borderColor: c.line,
+            paddingTop: 4,
+            paddingBottom: 9,
+            zIndex: 1,
+            alignItems: "flex-start",
           },
         ]}
       >
+        <View style={[s.floating, { borderRadius: 24 }]}>
+          <Tool
+            icon={Equal}
+            label="Switch group"
+            onPress={() => open("groups")}
+          />
+        </View>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Switch group"
-          onPress={() => open("groups")}
-          style={[s.row, s.fill]}
+          accessibilityLabel={
+            group && !expenses
+              ? "Group details, " +
+                group.name +
+                ", " +
+                (group.member_count + 1) +
+                " members"
+              : "Switch group"
+          }
+          onPress={() => open(group && !expenses ? "info" : "groups")}
+          style={({ pressed }) => ({
+            maxWidth: "66%",
+            alignItems: "center",
+            flexShrink: 1,
+            opacity: pressed ? 0.7 : 1,
+          })}
         >
-          {SymbolIcon ? (
+          {GroupMark ? (
             <View
-              style={{ backgroundColor: c.lilac, padding: 8, borderRadius: 12 }}
+              style={{
+                width: 50,
+                height: 50,
+                borderRadius: 18,
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: c.tint,
+              }}
             >
-              <SymbolIcon color={c.blue} size={22} />
+              <GroupMark size={28} color={c.blue} />
             </View>
           ) : (
-            <Brand size={37} />
+            <NomiFace size={53} />
           )}
-          <View style={{ flexShrink: 1 }}>
-            <T bold size={18} lines={1}>
-              {expenses ? "All groups" : (group?.name ?? "nomi.")}
+          <View
+            style={[
+              s.row,
+              s.floating,
+              {
+                maxWidth: "100%",
+                paddingHorizontal: 12,
+                paddingVertical: 5,
+                borderRadius: 22,
+                gap: 4,
+                marginTop: -2,
+              },
+            ]}
+          >
+            <T size={14} bold style={{ flexShrink: 1 }} lines={1}>
+              {expenses ? "All groups" : (group?.name ?? "Nomi")}
             </T>
-            {group && !expenses && (
-              <Hint>{group.member_count + 1} members</Hint>
-            )}
+            <ChevronDown size={13} color={c.sub} />
           </View>
-          <ChevronDown size={17} color={c.ink} />
         </Pressable>
-        {group && !expenses && (
-          <Tool
-            label="Group details"
-            icon={Users}
-            onPress={() => open("info")}
-          />
-        )}
         <Pressable
           accessibilityLabel="My profile"
           accessibilityRole="button"
           onPress={() => open("profile")}
-          style={{
-            width: 44,
-            height: 44,
-            alignItems: "center",
-            justifyContent: "center",
-          }}
+          style={({ pressed }) => [
+            s.floating,
+            {
+              width: 44,
+              height: 44,
+              borderRadius: 22,
+              alignItems: "center",
+              justifyContent: "center",
+              opacity: pressed ? 0.7 : 1,
+            },
+          ]}
         >
-          <BuddyFace config={p.buddy.config} size={39} />
+          <BuddyFace config={p.buddy.config} size={33} />
         </Pressable>
       </View>
       {!!error && (
@@ -350,10 +390,14 @@ function HomeScreen(p: HomeProps) {
       )}
       {panel === "profile" && (
         <Sheet title="Your account" close={close}>
-          <T bold size={18}>
-            {p.profile.user.name}
-          </T>
-          <Hint>{p.profile.user.email}</Hint>
+          <View style={{ gap: 3 }}>
+            <T bold size={18}>
+              {p.profile.user.name}
+            </T>
+            <Hint>{p.profile.user.email}</Hint>
+          </View>
+          <ThemePicker />
+          <View style={s.rule} />
           <BuddyEditor
             buddy={p.buddy}
             done={(b) => {
@@ -390,7 +434,9 @@ function HomeScreen(p: HomeProps) {
               justifyContent: "center",
             }}
           >
-            <Groceries />
+            <View style={{ alignItems: "center" }}>
+              <NomiFace size={92} />
+            </View>
             <Title>Who’s shopping?</Title>
             <T color={c.sub}>
               Start a household, create a group for a special occasion, or join
@@ -428,9 +474,10 @@ function HomeScreen(p: HomeProps) {
 const tabs = {
   Chat: MessageCircle,
   Cart: ShoppingBasket,
+  Ideas: Lightbulb,
   Orders: ReceiptText,
   Expenses: Wallet,
-};
+} satisfies Record<Tab, typeof MessageCircle>;
 type RoomProps = HomeProps & {
   group: Group;
   groups: Group[];
@@ -456,6 +503,8 @@ function Room({
   invite,
   buddy,
 }: RoomProps) {
+  const { s } = useTheme();
+
   const {
     data,
     error,
@@ -507,7 +556,12 @@ function Room({
           />
         </View>
       )}
-      <View style={{ flex: 1, display: tab === "Chat" ? "flex" : "none" }}>
+      <View
+        style={{
+          flex: 1,
+          display: tab === "Chat" || tab === "Ideas" ? "flex" : "none",
+        }}
+      >
         <Chat
           profile={profile}
           group={group}
@@ -515,6 +569,7 @@ function Room({
           shop={shop}
           go={go}
           visible={tab === "Chat"}
+          ideas={tab === "Ideas"}
           updateGroups={reload}
         />
       </View>
@@ -559,7 +614,9 @@ function FloatingTabs({
   count: number;
   go: (tab: Tab) => void;
 }) {
-  const keys = Object.keys(tabs);
+  const { c, s, scheme } = useTheme();
+
+  const keys = Object.keys(tabs) as Tab[];
   const index = keys.indexOf(tab);
   const [width, measure] = useState(0);
   const [reduceMotion, motion] = useState(true);
@@ -602,24 +659,23 @@ function FloatingTabs({
   const Surface = glass ? GlassView : View;
   return (
     <View
-      style={{
-        marginHorizontal: 14,
-        marginVertical: 7,
-        shadowColor: c.indigo,
-        shadowOpacity: 0.16,
-        shadowRadius: 12,
-        shadowOffset: { width: 0, height: 4 },
-        borderRadius: 40,
-        elevation: 5,
-        backgroundColor: glass ? "transparent" : c.white,
-      }}
+      style={[
+        s.floating,
+        {
+          marginHorizontal: 16,
+          marginTop: 7,
+          marginBottom: 5,
+          borderRadius: 40,
+          backgroundColor: glass ? "transparent" : c.surface,
+        },
+      ]}
     >
       <Surface
+        {...(glass && { colorScheme: scheme })}
         style={{
           borderRadius: 40,
-          padding: 5,
-          backgroundColor: glass ? "transparent" : c.white,
-          borderWidth: glass ? 0 : 1,
+          padding: 4,
+          borderWidth: glass ? 0 : 0.5,
           borderColor: c.line,
         }}
       >
@@ -637,14 +693,13 @@ function FloatingTabs({
               left: 0,
               width,
               borderRadius: 32,
-              backgroundColor: glass ? "rgba(67,62,193,0.13)" : c.lilac,
+              backgroundColor: c.selected,
               transform: [{ translateX: Animated.multiply(position, width) }],
             }}
           />
-          {(Object.keys(tabs) as Tab[]).map((t) => {
+          {keys.map((t) => {
             const Icon = tabs[t],
-              selected = t === tab,
-              color = selected ? c.blue : c.sub;
+              selected = t === tab;
             return (
               <Pressable
                 key={t}
@@ -653,50 +708,40 @@ function FloatingTabs({
                 accessibilityLabel={
                   t === "Cart" && count ? "Cart, " + count + " items" : t
                 }
-                onPress={() => {
-                  go(t);
-                }}
-                style={{
+                onPress={() => go(t)}
+                style={({ pressed }) => ({
                   flex: 1,
+                  minHeight: 50,
+                  justifyContent: "center",
                   alignItems: "center",
-                  gap: 2,
-                  paddingVertical: 3,
-                }}
+                  opacity: pressed ? 0.55 : 1,
+                })}
               >
-                <View
-                  style={{
-                    paddingHorizontal: 12,
-                    paddingTop: 3,
-                    borderRadius: 15,
-                  }}
-                >
+                <View>
                   <Icon
-                    size={22}
-                    color={color}
-                    strokeWidth={selected ? 2.4 : 1.8}
+                    size={24}
+                    color={c.ink}
+                    strokeWidth={selected ? 2.15 : 1.85}
                   />
                   {t === "Cart" && count > 0 && (
                     <View
                       style={{
                         position: "absolute",
-                        right: -3,
-                        top: 0,
-                        minWidth: 18,
+                        left: 15,
+                        top: -7,
+                        minWidth: 17,
                         paddingHorizontal: 4,
-                        borderRadius: 10,
-                        backgroundColor: c.yellow,
+                        borderRadius: 12,
+                        backgroundColor: c.action,
                         alignItems: "center",
                       }}
                     >
-                      <T size={12} bold>
+                      <T color={c.onAction} size={12} bold>
                         {count > 99 ? "99+" : count}
                       </T>
                     </View>
                   )}
                 </View>
-                <T bold size={11} lines={1} color={color}>
-                  {t}
-                </T>
               </Pressable>
             );
           })}

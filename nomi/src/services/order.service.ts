@@ -347,17 +347,17 @@ export async function addRecipeProducts(
   shared?: boolean,
 ) {
   if (
-    products.length > 8 ||
+    products.length > 30 ||
     new Set(products.map((p) => p.id)).size !== products.length
   )
-    throw new ShoppingError("Please choose up to eight different ingredients.");
+    throw new ShoppingError("Check the number of distinct ingredients.");
   return transaction(async (db) => {
     await db.query("SELECT pg_advisory_xact_lock(7641,$1::int)", [ctx.groupId]);
     const b = await basket(db, ctx);
     if (offerMessageId !== undefined) {
       const taken = await db.query(
         `UPDATE public.messages SET metadata=metadata-'recipeOffer'
-         WHERE id=$1 AND thread_id=$2 AND role='assistant'
+         WHERE (id=$1 OR metadata->'recipeOffer'->>'root'=$1::bigint::text) AND thread_id=$2 AND role='assistant'
            AND metadata->'recipeOffer'->>'userId'=$3
            AND (metadata->'recipeOffer'->>'expiresAt')::bigint > $4
            AND NOT EXISTS (SELECT 1 FROM public.nomi_orders

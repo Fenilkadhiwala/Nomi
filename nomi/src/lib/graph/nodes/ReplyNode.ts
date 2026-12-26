@@ -11,7 +11,7 @@ import type { State } from "../state";
 // Pure presentation step. Nothing here can invoke a cart or payment tool.
 export async function replyNode(state: State): Promise<Partial<State>> {
   const ctx = requireConversationContext();
-  const cmd = checkoutCommand(state.message);
+  const cmd = state.repeat || state.pendingOptions.some(p=>p.sourceMessageId===ctx.currentMessageId) ? null : checkoutCommand(state.message);
   if (state.shareCard || state.cartSnapshot) {
     return {
       lastResponse: await streamCardCaption(

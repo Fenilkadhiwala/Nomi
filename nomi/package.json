@@ -14,13 +14,14 @@
     "grocery:agent:test": "tsx src/mcp/grocery/test-agent.ts",
     "products:indian": "node scripts/import-indian-groceries.mjs",
     "shopping:migrate": "node scripts/migrate-shopping.mjs",
-    "shopping:test": "node --import tsx --test scripts/shopping.test.ts scripts/nomi-replies.test.ts"
+    "shopping:test": "node --import tsx --test scripts/shopping.test.ts scripts/nomi-replies.test.ts scripts/chat-entry.test.ts"
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-agent-runtime": "^3.1092.0",
     "@aws-sdk/client-bedrock-runtime": "^3.1094.0",
     "@langchain/aws": "^1.4.3",
     "@langchain/core": "^1.2.5",
+    "@langchain/groq": "^1.3.4",
     "@langchain/langgraph": "^1.4.9",
     "@langchain/langgraph-checkpoint-postgres": "^1.0.4",
     "@mantine/charts": "^9.4.2",

@@ -36,6 +36,7 @@ export type ConversationContext = {
   threadId: string;
 
   currentMessageId: number;
+  activeRecipe?: Pick<ConversationMessage,"id"|"recipeOffer"|"content">;
 
   currentUser: UserContext;
 

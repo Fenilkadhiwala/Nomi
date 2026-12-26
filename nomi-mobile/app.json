@@ -2,15 +2,17 @@
   "expo": {
     "name": "Nomi",
     "slug": "nomi",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
     "scheme": "nomi",
     "icon": "./assets/icon.png",
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.shopwithnomi.app",
       "infoPlist": {
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSPhotoLibraryUsageDescription": "Nomi’s file handler can use photo access to open an image from your library. You can shop, chat, and split expenses without granting access."
       }
     },
     "android": {
@@ -28,6 +30,13 @@
       "url": "https://u.expo.dev/154eda29-ca8a-4fd4-954b-de14decc0d67"
     },
     "plugins": [
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Allow Nomi to listen when you tap the microphone to dictate a grocery message.",
+          "speechRecognitionPermission": "Turn your spoken grocery requests into an editable message on your device."
+        }
+      ],
       [
         "expo-notifications",
         {

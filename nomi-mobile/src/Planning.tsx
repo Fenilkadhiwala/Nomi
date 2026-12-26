@@ -1,46 +1,23 @@
+import { useTheme } from "./ThemeProvider";
 import { useState } from "react";
-import { View } from "react-native";
-import { Btn, Field, Hint, Tag, T, Toggle, c, s } from "./ui";
+import { ChevronDown } from "lucide-react-native";
+import { View, Pressable } from "react-native";
+import { Btn, Field, Hint, Tag, T, Toggle } from "./ui";
 import type { Controls } from "./Shopping";
 import { cents } from "./logic";
 import {
   blocked,
   discrepancy,
-  lineWeight,
   split,
   usd,
-  type Usage,
   type Line,
   type Receipt,
-  type Consent,
 } from "./shared/expense.service";
 
-const day = 86400000;
 const money = (n: number) => (n / 100).toFixed(2);
-const defaults: Usage = {
-  awayUntil: 0,
-  guestUntil: 0,
-  guests: 0,
-  vegan: false,
-  halal: false,
-  exclude: [],
-  rates: {},
-};
-const rules: Record<Consent["rule"], string> = {
-  ask: "Ask before replacing",
-  skip: "Skip if unavailable",
-  any: "Any brand within budget",
-  "lactose-free": "Only lactose-free",
-};
-function expiry(time: number) {
-  return time > Date.now() ? new Date(time).toLocaleString() : "Off";
-}
 export function PlanPanel({ shop }: { shop: Controls }) {
-  const { basket: b, version, preferences = defaults } = shop.state!;
-  const [open, set] = useState(false),
-    [minutes, change] = useState("60");
-  const deadline = b.deadline;
-  const frozen = !!deadline && deadline.cutoff <= Date.now();
+  const { c, s } = useTheme();
+  const { basket: b } = shop.state!;
   let amounts;
   try {
     if (!blocked(b)) amounts = split(b).shares;
@@ -49,13 +26,8 @@ export function PlanPanel({ shop }: { shop: Controls }) {
   }
   return (
     <View style={s.card}>
-      <Tag>
-        {frozen
-          ? "Cart frozen"
-          : deadline
-            ? "Closes " + expiry(deadline.cutoff)
-            : "Before checkout"}
-      </Tag>
+      <Tag>Before checkout</Tag>
+      <T bold>Estimated split</T>
       {amounts ? (
         amounts.map((m) => (
           <View style={s.between} key={m.id}>
@@ -65,361 +37,112 @@ export function PlanPanel({ shop }: { shop: Controls }) {
         ))
       ) : (
         <T color={c.red}>
-          An item has nobody to share it. Check usage and participants.
+          An item has nobody to share it. Check the owners above.
         </T>
-      )}
-      {!frozen && (
-        <Btn small tone="soft" onPress={() => set(!open)}>
-          {open ? "Close settings" : "My usage & cart deadline"}
-        </Btn>
-      )}
-      {open && !frozen && (
-        <>
-          <Profile
-            key={JSON.stringify(preferences)}
-            p={preferences}
-            shop={shop}
-          />
-          {!!b.lines.length &&
-            (!deadline ||
-              deadline.setter === shop.user ||
-              !b.members.some((m) => m.id === deadline.setter)) && (
-              <>
-                <T bold>Group deadline</T>
-                <Hint>
-                  After the cutoff only price and replacement decisions are
-                  open. Without a timer, checkout locks the cart when you place
-                  the order.
-                </Hint>
-                <Field
-                  label="Minutes from now · 0 freezes immediately"
-                  value={minutes}
-                  keyboardType="number-pad"
-                  onChangeText={change}
-                />
-                <Btn
-                  disabled={
-                    shop.busy ||
-                    !/^\d+$/.test(minutes) ||
-                    Number(minutes) > 10080
-                  }
-                  tone="soft"
-                  small
-                  onPress={() =>
-                    void shop.run({
-                      kind: "deadline",
-                      version,
-                      minutes: Number(minutes),
-                    })
-                  }
-                >
-                  {Number(minutes) === 0 ? "Freeze cart now" : "Set deadline"}
-                </Btn>
-              </>
-            )}
-        </>
       )}
     </View>
   );
 }
-function Profile({ p, shop }: { p: Usage; shop: Controls }) {
-  const [v, set] = useState(p),
-    [words, edit] = useState(p.exclude.join(", "));
-  const update = (changes: Partial<Usage>) => set({ ...v, ...changes });
+export function Owners({
+  shop,
+  line,
+  disabled,
+}: {
+  shop: Controls;
+  line: Line;
+  disabled: boolean;
+}) {
+  const {
+    basket: { members },
+    version,
+  } = shop.state!;
+  const { s, c } = useTheme();
+  const [open, setOpen] = useState(false);
+  const ids = members.map((m) => m.id);
+  const selected = line.shared ? (line.memberIds ?? ids) : [line.owner];
+  const [draft, setDraft] = useState(selected);
+  const names = members
+    .filter((m) => selected.includes(m.id))
+    .map((m) => m.name);
+  const all = draft.length === ids.length;
   return (
-    <>
-      <T bold>My shared groceries</T>
-      <Hint>
-        Saved for this group. Personal items stay personal. Food filters use
-        product labels and can miss ingredients. Always verify allergies and
-        certification.
-      </Hint>
-      <Toggle
-        label="Vegan"
-        value={v.vegan}
-        onChange={(vegan) => update({ vegan })}
-      />
-      <Toggle
-        label="Halal only"
-        value={v.halal}
-        onChange={(halal) => update({ halal })}
-      />
-      <Field
-        label="Exclude names or allergens, comma separated"
-        placeholder="coffee, peanuts"
-        value={words}
-        onChangeText={edit}
-      />
-      <Toggle
-        label="Away for 7 days · skip perishables"
-        value={v.awayUntil > Date.now()}
-        onChange={(yes) =>
-          update({ awayUntil: yes ? Date.now() + 7 * day : 0 })
-        }
-      />
-      {v.awayUntil > Date.now() && <Hint>Until {expiry(v.awayUntil)}</Hint>}
-      <Field
-        label="Guests I cover for 7 days · 0–12"
-        keyboardType="number-pad"
-        value={String(v.guests)}
-        onChangeText={(t) => {
-          if (/^\d{0,2}$/.test(t) && Number(t) <= 12)
-            update({ guests: Number(t), guestUntil: Date.now() + 7 * day });
+    <View style={{ gap: 6 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open, disabled }}
+        disabled={disabled}
+        onPress={() => {
+          setDraft(selected);
+          setOpen(!open);
         }}
-      />
-      {v.guests > 0 && (
-        <Hint>Guest weighting until {expiry(v.guestUntil)}</Hint>
-      )}
-      <Btn
-        small
-        disabled={shop.busy}
-        onPress={() =>
-          void shop.run({
-            kind: "usage",
-            version: shop.state!.version,
-            preferences: {
-              ...v,
-              exclude: words
-                .split(",")
-                .map((w) => w.trim())
-                .filter(Boolean),
-            },
-          })
-        }
+        style={[
+          s.row,
+          { backgroundColor: c.muted, borderRadius: 14, padding: 12 },
+        ]}
       >
-        Save my settings
-      </Btn>
-    </>
-  );
-}
-export function ItemPlan({ shop, line: l }: { shop: Controls; line: Line }) {
-  const { basket: b, version, preferences = defaults, orders } = shop.state!;
-  const [open, set] = useState(false);
-  const t = l.consent!;
-  const [cap, limit] = useState(money(t.cap)),
-    [rule, select] = useState(t.rule),
-    [price, edit] = useState(money(l.unit)),
-    [name, replace] = useState("");
-  const mine = shop.user === l.owner;
-  const owner =
-    b.members.find((m) => m.id === l.owner)?.name ?? "Former member";
-  const frozen = b.deadline && b.deadline.cutoff <= Date.now();
-  const weights = b.members.map((m) => ({ ...m, w: lineWeight(l, m.id) }));
-  const sum = weights.reduce((a, m) => a + m.w, 0);
-  const rate = preferences.rates[l.productId] ?? 100;
-  const past = orders
-    .filter(
-      (o) =>
-        o.status === "paid" &&
-        o.mode !== "stripe_test" &&
-        o.basket.members.some((m) => m.id === shop.user),
-    )
-    .flatMap((o) =>
-      o.basket.lines.filter(
-        (x) =>
-          x.shared && x.productId === l.productId && (x.actualCents ?? 1) > 0,
-      ),
-    )
-    .slice(0, 10);
-  const learned =
-    past.length >= 3
-      ? Math.round(
-          (100 * past.filter((x) => lineWeight(x, shop.user) > 0).length) /
-            past.length,
-        )
-      : undefined;
-  const useRate = (n: number) =>
-    void shop.run({
-      kind: "usage",
-      version,
-      preferences: {
-        ...preferences,
-        rates: { ...preferences.rates, [l.productId]: n },
-      },
-    });
-  return (
-    <View style={s.stack}>
-      <Hint>
-        {owner} · {l.shared ? "Shared" : "Personal"} · Limit {usd(t.cap)} each ·{" "}
-        {rules[t.rule]}
-      </Hint>
-      {l.shared && (
-        <T size={13} color={sum ? c.blue : c.red}>
-          {sum
-            ? weights
-                .filter((m) => m.w)
-                .map((m) => m.name + " " + Math.round((m.w * 100) / sum) + "%")
-                .join(" · ")
-            : "No eligible participants"}
+        <Hint>Owners</Hint>
+        <T size={14} bold style={{ flex: 1, textAlign: "right" }}>
+          {line.shared && !line.memberIds
+            ? "Everyone"
+            : names.join(", ") || "Choose"}
         </T>
-      )}
-      {t.quote && (
-        <Hint>
-          Requested {t.original} · {t.quote.accepted ? "Accepted" : "Proposed"}{" "}
-          {t.quote.name} at {usd(t.quote.unit)}
-        </Hint>
-      )}
-      {l.pending && (
-        <>
-          <T bold color={c.red}>
-            {owner} must approve {l.quantity} × {l.name} at {usd(l.unit)} each
-          </T>
-          {mine && (
-            <View style={s.row}>
-              {[true, false].map((accept) => (
-                <Btn
-                  key={String(accept)}
-                  small
-                  tone={accept ? "main" : "danger"}
-                  disabled={shop.busy}
-                  onPress={() =>
-                    void shop.run({
-                      kind: "decision",
-                      version,
-                      line: l.id,
-                      accept,
-                    })
-                  }
-                >
-                  {accept ? "Approve" : "Reject & skip"}
-                </Btn>
-              ))}
-            </View>
-          )}
-        </>
-      )}
-      <Btn small tone="plain" onPress={() => set(!open)}>
-        {open ? "Done" : "Usage, limits & replacements"}
-      </Btn>
+        <ChevronDown
+          size={18}
+          color={c.sub}
+          style={{ transform: [{ rotate: open ? "180deg" : "0deg" }] }}
+        />
+      </Pressable>
       {open && (
-        <>
-          {!frozen && (
-            <>
-              <T bold>My usual portion · {rate}%</T>
-              <Hint>
-                100% is one standard portion. 50% counts half as much as a
-                standard portion. These settings apply to shared purchases of
-                this product.
-              </Hint>
-              <View style={{ ...s.row, flexWrap: "wrap" }}>
-                {[0, 50, 100, 200].map((n) => (
-                  <Btn
-                    small
-                    key={n}
-                    disabled={shop.busy}
-                    tone={rate === n ? "main" : "soft"}
-                    onPress={() => useRate(n)}
-                  >
-                    {n + "%"}
-                  </Btn>
-                ))}
-              </View>
-              {learned !== undefined && (
-                <Btn
-                  small
-                  disabled={shop.busy}
-                  tone="soft"
-                  onPress={() => useRate(learned)}
-                >
-                  {"Use past participation · " +
-                    learned +
-                    "% of " +
-                    past.length +
-                    " purchases"}
-                </Btn>
-              )}
-              {mine && !t.quote && (
-                <>
-                  <Field
-                    label="My maximum per unit ($)"
-                    keyboardType="decimal-pad"
-                    value={cap}
-                    onChangeText={limit}
-                  />
-                  {Object.entries(rules).map(([key, title]) => (
-                    <Btn
-                      small
-                      tone={key === rule ? "main" : "soft"}
-                      key={key}
-                      onPress={() => select(key as Consent["rule"])}
-                    >
-                      {title}
-                    </Btn>
-                  ))}
-                  <Btn
-                    small
-                    disabled={shop.busy || !Number.isFinite(cents(cap))}
-                    onPress={() =>
-                      void shop.run({
-                        kind: "terms",
-                        version,
-                        line: l.id,
-                        cap: cents(cap),
-                        rule,
-                      })
-                    }
-                  >
-                    Save limit and rule
-                  </Btn>
-                </>
-              )}
-            </>
-          )}
-          {(mine ||
-            t.rule === "skip" ||
-            !b.members.some((m) => m.id === l.owner)) && (
-            <Btn
-              small
-              tone="danger"
-              disabled={shop.busy}
-              onPress={() =>
-                void shop.run({ kind: "unavailable", line: l.id, version })
+        <View style={{ gap: 4 }} pointerEvents={disabled ? "none" : "auto"}>
+          <Toggle
+            label="Everyone"
+            value={all}
+            onChange={(on) => setDraft(on ? ids : [])}
+          />
+          {members.map((m) => (
+            <Toggle
+              key={m.id}
+              label={m.name}
+              value={draft.includes(m.id)}
+              onChange={(on) =>
+                setDraft((prev) =>
+                  on ? [...prev, m.id] : prev.filter((id) => id !== m.id),
+                )
               }
-            >
-              Unavailable · skip item
-            </Btn>
-          )}
-          {(!l.pending || !t.quote) && (
-            <>
-              <T bold>Store update</T>
-              {t.rule !== "skip" && (
-                <Field
-                  label="Replacement product · leave blank for original"
-                  value={name}
-                  onChangeText={replace}
-                />
-              )}
-              <Field
-                label="New unit price ($)"
-                value={price}
-                keyboardType="decimal-pad"
-                onChangeText={edit}
-              />
-              <Btn
-                small
-                tone="soft"
-                disabled={shop.busy || !Number.isFinite(cents(price))}
-                onPress={() =>
-                  void shop.run({
-                    kind: "quote",
-                    line: l.id,
-                    version,
-                    unit: cents(price),
-                    name: name.trim() || undefined,
-                  })
-                }
-              >
-                Submit store update
-              </Btn>
-            </>
-          )}
-        </>
+            />
+          ))}
+          <Btn
+            small
+            disabled={disabled || !draft.length}
+            onPress={async () => {
+              if (
+                await shop.run({
+                  kind: "cart_split",
+                  version,
+                  onlyLines: [line.id],
+                  exceptions: all
+                    ? []
+                    : [
+                        {
+                          line: line.id,
+                          memberIds: [...draft].sort((a, b) => a - b),
+                        },
+                      ],
+                })
+              )
+                setOpen(false);
+            }}
+          >
+            Save owners
+          </Btn>
+        </View>
       )}
     </View>
   );
 }
-
 export function DeliveryPanel({ o, shop }: { o: Receipt; shop: Controls }) {
+  const { c, s } = useTheme();
+
   const [open, set] = useState(false);
   const [rows, update] = useState(() =>
     o.basket.lines.map((l) => ({

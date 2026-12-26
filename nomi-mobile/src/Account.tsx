@@ -1,3 +1,4 @@
+import { useTheme } from "./ThemeProvider";
 import { useState } from "react";
 import {
   View,
@@ -7,20 +8,9 @@ import {
   Platform,
 } from "react-native";
 import { ArrowRight } from "lucide-react-native";
-import {
-  c,
-  s,
-  T,
-  Hint,
-  Btn,
-  Field,
-  ErrorText,
-  errorText,
-  Pick,
-  Toggle,
-} from "./ui";
+import { T, Hint, Btn, Field, ErrorText, errorText, Pick, Toggle } from "./ui";
 import { api, authenticate } from "./api";
-import { Brand, Groceries, BuddyFace } from "./Art";
+import { NomiFace, BuddyFace } from "./Art";
 import {
   BUDDY_COLORS,
   BUDDY_ACCESSORIES,
@@ -35,7 +25,11 @@ export function Auth({
   next: () => void;
   invited: boolean;
 }) {
+  const { c, s } = useTheme();
+
   const [join, setJoin] = useState(false),
+    [reset, setReset] = useState<"request" | "verify" | "done">(),
+    [code, setCode] = useState(""),
     [email, setEmail] = useState(""),
     [password, setPassword] = useState(""),
     [name, setName] = useState(""),
@@ -45,6 +39,33 @@ export function Auth({
     [error, setError] = useState("");
   async function submit() {
     if (busy) return;
+    if (reset === "request" || reset === "verify") {
+      if (!email.trim()) return setError("Enter your email address.");
+      if (
+        reset === "verify" &&
+        (password.length < 8 || password !== again || !/^\d{8}$/.test(code))
+      )
+        return setError(
+          "Enter the eight-digit code and matching passwords of at least eight characters.",
+        );
+      setBusy(true);
+      setError("");
+      try {
+        await api("password-reset", {
+          email: email.trim(),
+          ...(reset === "verify" ? { code, password } : {}),
+        });
+        setReset(reset === "request" ? "verify" : "done");
+        setPassword("");
+        setAgain("");
+        setCode("");
+      } catch (e) {
+        setError(errorText(e));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     if (!email.trim() || !password || (join && name.trim().length < 2))
       return setError("Fill in your account details.");
     if (join && (password !== again || password.length < 8))
@@ -78,23 +99,29 @@ export function Auth({
         }}
         keyboardShouldPersistTaps="handled"
       >
-        <View style={s.row}>
-          <Brand size={38} />
-          <T display size={32}>
-            nomi.
+        <View style={{ gap: 8, alignItems: "center", marginBottom: 10 }}>
+          <NomiFace size={join ? 58 : 88} />
+          <T display size={29} style={{ textAlign: "center" }}>
+            {reset === "request"
+              ? "Forgot password?"
+              : reset === "verify"
+                ? "Reset password"
+                : join
+                  ? "Join Nomi"
+                  : "Welcome to Nomi"}
           </T>
-        </View>
-        {!join && <Groceries height={164} />}
-        <View style={{ gap: 6 }}>
-          <T display size={36}>
-            {join ? "Let’s get started." : "Welcome back."}
-          </T>
-          <T color={c.sub}>
-            {invited
-              ? "Use the email your invitation was sent to."
-              : join
-                ? "One list for your whole household."
-                : "Sign in to shop with your people."}
+          <T color={c.sub} style={{ textAlign: "center" }}>
+            {reset === "request"
+              ? "Enter your account email to request a code."
+              : reset === "verify"
+                ? "If the account exists, check your email for a code. It expires in 15 minutes."
+                : reset === "done"
+                  ? "Password updated. Sign in with your new password."
+                  : invited
+                    ? "Use the email your invitation was sent to."
+                    : join
+                      ? "One list for your whole household."
+                      : "Sign in to shop with your people."}
           </T>
         </View>
         {join && (
@@ -114,15 +141,29 @@ export function Auth({
           value={email}
           onChangeText={setEmail}
         />
-        <Field
-          label="Password"
-          autoComplete={join ? "new-password" : "current-password"}
-          secureTextEntry
-          value={password}
-          onChangeText={setPassword}
-          onSubmitEditing={join ? undefined : submit}
-        />
-        {join && (
+        {reset === "verify" && (
+          <Field
+            label="Email code"
+            keyboardType="number-pad"
+            autoComplete="one-time-code"
+            value={code}
+            onChangeText={setCode}
+            maxLength={8}
+          />
+        )}
+        {reset !== "request" && (
+          <Field
+            label={reset === "verify" ? "New password" : "Password"}
+            autoComplete={
+              join || reset === "verify" ? "new-password" : "current-password"
+            }
+            secureTextEntry
+            value={password}
+            onChangeText={setPassword}
+            onSubmitEditing={join ? undefined : submit}
+          />
+        )}
+        {(join || reset === "verify") && (
           <>
             <Field
               label="Confirm password"
@@ -131,32 +172,64 @@ export function Auth({
               value={again}
               onChangeText={setAgain}
             />
-            <Toggle
-              label="I agree to the Terms of Service and Privacy Policy"
-              value={agree}
-              onChange={setAgree}
-            />
+            {join && (
+              <Toggle
+                label="I agree to the Terms of Service and Privacy Policy"
+                value={agree}
+                onChange={setAgree}
+              />
+            )}
           </>
         )}
         <ErrorText message={error} />
         <Btn busy={busy} icon={ArrowRight} onPress={submit}>
-          {join ? "Create account" : "Sign in"}
+          {reset === "request"
+            ? "Send code"
+            : reset === "verify"
+              ? "Reset password"
+              : join
+                ? "Create account"
+                : "Sign in"}
         </Btn>
-        <Btn
-          tone="plain"
-          disabled={busy}
-          onPress={() => {
-            setJoin(!join);
-            setError("");
-            setPassword("");
-            setAgain("");
-            setAgree(false);
-          }}
-        >
-          {join
-            ? "Already a member? Sign in"
-            : "New to Nomi? Create an account"}
-        </Btn>
+        {!join && (
+          <Btn
+            tone="plain"
+            disabled={busy}
+            onPress={() => {
+              setReset(
+                reset === "request" || reset === "verify"
+                  ? undefined
+                  : "request",
+              );
+              setError("");
+              setCode("");
+              setAgain("");
+              setPassword("");
+            }}
+          >
+            {reset === "request" || reset === "verify"
+              ? "Back to sign in"
+              : "Forgot password?"}
+          </Btn>
+        )}
+        {(!reset || reset === "done") && (
+          <Btn
+            tone="plain"
+            disabled={busy}
+            onPress={() => {
+              setReset(undefined);
+              setJoin(!join);
+              setError("");
+              setPassword("");
+              setAgain("");
+              setAgree(false);
+            }}
+          >
+            {join
+              ? "Already a member? Sign in"
+              : "New to Nomi? Create an account"}
+          </Btn>
+        )}
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -168,6 +241,8 @@ export function BuddyEditor({
   buddy: Buddy;
   done: (b: Buddy) => void;
 }) {
+  const { c, s } = useTheme();
+
   const [config, set] = useState(buddy.config),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
