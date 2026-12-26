@@ -37,6 +37,12 @@ export type ConversationContext = {
   threadId: string;
 
   currentMessageId: number;
+  // Request-local, never restored from a checkpoint.
+  turnPlan?: {
+    operations?: import("../../agents/grocery/intent/types").GroceryOperation[];
+    answer: string;
+    actions: ("grocery_agent" | "expense_agent" | "order_agent")[];
+  };
   activeRecipe?: Pick<ConversationMessage,"id"|"recipeOffer"|"content">;
 
   currentUser: UserContext;

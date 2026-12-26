@@ -201,60 +201,73 @@ GROCERY PREFERENCE RESOLUTION RULES:
 
 `.trim();
 
+// Keep the original history intact for deterministic reference resolution.
+export function relevantHistory(ctx: ConversationContext, request: string) {
+  const rows = ctx.conversationHistory ?? [];
+  const terms = (v: string) =>
+    new Set(v.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []);
+  const query = terms(request);
+  const ranked = rows.map((r, i) => ({
+    r,
+    i,
+    score: [...terms(r.content)].filter((t) => query.has(t)).length,
+  }));
+  const keep = new Set(rows.slice(-6).map((r) => r.id));
+  for (const { r, i } of ranked
+    .reverse()
+    .filter((x) => x.score)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3)) {
+    keep.add(r.id);
+    const adjacent = rows[i + (r.role === "assistant" ? -1 : 1)];
+    if (adjacent) keep.add(adjacent.id);
+  }
+  for (const r of rows)
+    if (keep.has(r.id) && r.replyToId) keep.add(r.replyToId);
+  return rows
+    .filter((r) => keep.has(r.id) && String(r.id) !== ctx.currentQuote?.id)
+    .map(({ role, senderName, content, id }) => ({
+      role,
+      senderName,
+      content:
+        id === ctx.activeRecipe?.id && ctx.activeRecipe.recipeOffer?.plan
+          ? ctx.activeRecipe.recipeOffer.plan.title
+          : content,
+    }));
+}
+
+function compact(ctx: ConversationContext, request: string) {
+  const { name, type, members, householdName, isDefault } = ctx.group;
+  return {
+    currentUser: ctx.currentUser,
+    activeRecipe: ctx.activeRecipe?.recipeOffer?.plan,
+    memoryProcessing: formatMemoryOperationContext(ctx),
+    currentGroup: { name, type, members, householdName, isDefault },
+    conversationHistory: relevantHistory(ctx, request),
+  };
+}
 export function formatConversationContext(
   context: ConversationContext,
 ): string {
-  return JSON.stringify(
-    {
-      currentUser: context.currentUser,
-      activeRecipe: context.activeRecipe?.recipeOffer?.plan,
-      repliedTo: context.currentQuote,
-      memoryProcessing: formatMemoryOperationContext(context),
-      currentGroup: {
-        name: context.group.name,
-
-        type: context.group.type,
-
-        householdName: context.group.householdName,
-
-        isDefault: context.group.isDefault,
-
-        members: context.group.members,
-      },
-
-      conversationHistory: context.conversationHistory.map((message) => ({
-        messageId: message.id,
-
-        role: message.role,
-
-        senderId: message.senderId,
-
-        senderName: message.senderName,
-
-        content: message.content,
-
-        createdAt: message.createdAt,
-      })),
-    },
-    null,
-    2,
-  );
+  return JSON.stringify({
+    ...compact(context, ""),
+    repliedTo: context.currentQuote,
+  });
 }
-
 export function formatContextualUserRequest(
   context: ConversationContext,
   userMessage: string,
+  omitRecipe = false,
 ): string {
   return JSON.stringify({
-    conversationContext: JSON.parse(formatConversationContext(context)),
-
+    conversationContext: {
+      ...compact(context, userMessage),
+      ...(omitRecipe ? { activeRecipe: undefined } : {}),
+    },
     currentRequest: {
       senderId: context.currentUser.id,
-
       senderName: context.currentUser.name,
-
       message: userMessage,
-
       repliedTo: context.currentQuote,
     },
   });

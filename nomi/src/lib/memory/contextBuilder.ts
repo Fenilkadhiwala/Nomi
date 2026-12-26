@@ -55,20 +55,6 @@ export async function buildConversationContext({
   ]);
 
   // ========================================
-  // 3. TEMPORARY DEVELOPMENT LOG
-  // ========================================
-
-  if (process.env.NODE_ENV === "development") {
-    console.log("NOMI MEMORY CONTEXT:", {
-      userId,
-      groupId,
-      conversationMessageCount: conversationHistory.length,
-      userMemoryCount: userMemories.length,
-      memoryKeys: userMemories.map((memory) => memory.key),
-    });
-  }
-
-  // ========================================
   // 4. RETURN CONVERSATION CONTEXT
   // ========================================
 

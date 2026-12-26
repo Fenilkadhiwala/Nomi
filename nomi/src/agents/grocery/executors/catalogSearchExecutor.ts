@@ -77,6 +77,7 @@ export async function executeCatalogSearch(
 
   // Avoid repeating identical catalog searches.
 
+  const terms: string[] = [];
   const seenItems = new Set<string>();
 
   for (const operation of classification.operations) {
@@ -90,59 +91,29 @@ export async function executeCatalogSearch(
 
     seenItems.add(normalizedItem);
 
-    if (process.env.NODE_ENV === "development") {
-      console.log("DETERMINISTIC CATALOG SEARCH:", {
-        allowPersonalization: false,
-      });
-    }
-
-    try {
-      // Direct MCP search.
-      //
-      // No preference resolver.
-      // No user memories.
-      // No LLM tool selection.
-
-      const rawProducts = await client.searchProducts(itemHint);
-
-      const sanitized = sanitizeProductResults(rawProducts);
-
-      results.push({
-        itemHint,
-
-        status: sanitized.products.length ? "success" : "empty",
-
-        products: sanitized.products,
-      });
-
-      if (process.env.NODE_ENV === "development") {
-        console.log("CATALOG SEARCH RESULT:", {
-          productCount: sanitized.validCount,
-
-          invalidCount: sanitized.invalidCount,
-
-          duplicateCount: sanitized.duplicateCount,
-        });
-      }
-    } catch (error) {
-      console.error(
-        "Deterministic catalog search failed:",
-        error instanceof Error ? error.name : "Unknown error",
-      );
-
-      // Continue processing other requested
-      // products even if one search fails.
-
-      results.push({
-        itemHint,
-
-        status: "error",
-
-        products: [],
-      });
-    }
+    terms.push(itemHint);
   }
-
+  for (let start = 0; start < terms.length; start += 4) {
+    const batch = await Promise.all(
+      terms
+        .slice(start, start + 4)
+        .map(async (itemHint): Promise<CatalogSearchResult> => {
+          try {
+            const { products } = sanitizeProductResults(
+              await client.searchProducts(itemHint),
+            );
+            return {
+              itemHint,
+              status: products.length ? "success" : "empty",
+              products,
+            };
+          } catch {
+            return { itemHint, status: "error", products: [] };
+          }
+        }),
+    );
+    results.push(...batch);
+  }
   return {
     response: formatCatalogResponse(results),
 

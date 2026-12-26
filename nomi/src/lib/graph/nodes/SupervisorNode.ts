@@ -78,6 +78,17 @@ export async function supervisorNode(state: State) {
   // 4. PROCESS NORMAL AND MIXED REQUESTS
   // ========================================
 
+  const plan = conversationContext.turnPlan;
+  if (
+    plan &&
+    !plan.actions.length &&
+    plan.answer.trim() &&
+    !memoryResult?.operations.length &&
+    !conversationContext.memoryProcessingFailed
+  ) {
+    await onChunk?.(plan.answer);
+    return { lastResponse: plan.answer, pendingOptions: state.pendingOptions };
+  }
   let active = state.pendingOptions.filter(
     (g) =>
       g.expiresAt &&

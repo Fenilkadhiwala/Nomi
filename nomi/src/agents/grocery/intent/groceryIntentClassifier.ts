@@ -390,22 +390,6 @@ export async function classifyGroceryIntent(
   const deterministicResult = classifyDeterministically(message);
 
   if (deterministicResult) {
-    if (process.env.NODE_ENV === "development") {
-      console.log("GROCERY INTENT CLASSIFICATION:", {
-        source: deterministicResult.source,
-
-        operations: deterministicResult.operations.map((operation) => ({
-          intent: operation.intent,
-
-          itemHint: operation.itemHint,
-
-          quantity: operation.quantity,
-
-          allowPersonalization: operation.allowPersonalization,
-        })),
-      });
-    }
-
     return deterministicResult;
   }
 
@@ -413,6 +397,40 @@ export async function classifyGroceryIntent(
   // SECOND: PREPARE LLM CONTEXT
   // ======================================
 
+  const plan = conversationContext.turnPlan;
+  if (
+    plan?.actions.includes("grocery_agent") &&
+    plan.operations?.length &&
+    conversationContext.memoryResult?.requestType !== "mixed"
+  ) {
+    const parsed = groceryIntentClassificationSchema.safeParse({
+      operations: plan.operations,
+      requiresClarification: false,
+      clarificationQuestion: null,
+    });
+    if (parsed.success) {
+      const operations = enforceOperationPolicy(parsed.data.operations);
+      const unique = new Set(
+        operations.map((op) =>
+          JSON.stringify([
+            op.intent,
+            op.itemHint?.toLowerCase(),
+            op.request.toLowerCase(),
+          ]),
+        ),
+      );
+      if (
+        unique.size === operations.length &&
+        groundedOperations(message, operations)
+      )
+        return {
+          operations,
+          requiresClarification: false,
+          clarificationQuestion: null,
+          source: "llm",
+        };
+    }
+  }
   const classificationContext = {
     currentUser: {
       id: conversationContext.currentUser.id,
@@ -476,15 +494,18 @@ Do not include Markdown or explanations.
           `.trim()
           : "";
 
-      const response = await llm.invoke([
-        new SystemMessage(
-          [groceryIntentClassifierPrompt, retryInstructions]
-            .filter(Boolean)
-            .join("\n\n"),
-        ),
+      const response = await llm.invoke(
+        [
+          new SystemMessage(
+            [groceryIntentClassifierPrompt, retryInstructions]
+              .filter(Boolean)
+              .join("\n\n"),
+          ),
 
-        new HumanMessage(JSON.stringify(classificationContext)),
-      ], { signal });
+          new HumanMessage(JSON.stringify(classificationContext)),
+        ],
+        { signal },
+      );
 
       const rawText = extractAIText(response.content);
 
@@ -510,24 +531,6 @@ Do not include Markdown or explanations.
 
         source: "llm",
       };
-
-      if (process.env.NODE_ENV === "development") {
-        console.log("GROCERY INTENT CLASSIFICATION:", {
-          source: result.source,
-
-          operations: result.operations.map((operation) => ({
-            intent: operation.intent,
-
-            itemHint: operation.itemHint,
-
-            quantity: operation.quantity,
-
-            allowPersonalization: operation.allowPersonalization,
-          })),
-
-          requiresClarification: result.requiresClarification,
-        });
-      }
 
       return result;
     } catch (error) {

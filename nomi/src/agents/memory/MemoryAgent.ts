@@ -162,22 +162,10 @@ ${
 
         const rawText = extractAIText(response.content);
 
-        if (process.env.NODE_ENV === "development") {
-          console.log("MEMORY EXTRACTION RAW RESPONSE:", rawText);
-        }
-
         const extraction = this.parseExtraction(rawText);
-
-        if (process.env.NODE_ENV === "development") {
-          console.log(
-            "MEMORY EXTRACTION RESULT:",
-            JSON.stringify(extraction, null, 2),
-          );
-        }
-
         return extraction;
       } catch (error) {
-        console.error(`MEMORY EXTRACTION ATTEMPT ${attempt} FAILED:`, error);
+        console.error(`MEMORY EXTRACTION ATTEMPT ${attempt} FAILED:`, error instanceof Error ? error.name : "unknown");
 
         if (attempt === MAX_EXTRACTION_ATTEMPTS) {
           throw new Error("Unable to extract valid memory operations.");
@@ -369,7 +357,7 @@ ${
           });
         }
       } catch (error) {
-        console.error("MEMORY OPERATION FAILED:", error);
+        console.error("MEMORY OPERATION FAILED:", error instanceof Error ? error.name : "unknown");
 
         results.push({
           action: operation.action,

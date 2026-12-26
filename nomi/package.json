@@ -14,6 +14,7 @@
     "grocery:agent:test": "tsx src/mcp/grocery/test-agent.ts",
     "products:indian": "node scripts/import-indian-groceries.mjs",
     "shopping:migrate": "node scripts/migrate-shopping.mjs",
+    "bedrock:benchmark": "node --import tsx scripts/bedrock-benchmark.ts",
     "shopping:test": "node --import tsx --test scripts/shopping.test.ts scripts/nomi-replies.test.ts scripts/chat-entry.test.ts"
   },
   "dependencies": {
@@ -53,6 +54,7 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "js-tiktoken": "^1.0.12",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
     "@types/nodemailer": "^8.0.2",

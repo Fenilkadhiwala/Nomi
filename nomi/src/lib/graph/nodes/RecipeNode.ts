@@ -139,7 +139,7 @@ async function makePlan(
         {
           role: "user",
           content: JSON.stringify({
-            turn: JSON.parse(formatContextualUserRequest(ctx, message)),
+            turn: JSON.parse(formatContextualUserRequest(ctx, message, !!prior)),
             previous: prior?.recipeOffer?.plan ?? prior?.content,
           }),
         },

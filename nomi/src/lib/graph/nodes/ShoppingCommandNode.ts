@@ -119,6 +119,47 @@ export async function shoppingCommandNode(
       shared?: boolean;
       memberIds?: number[];
     }[] = command.items;
+    const lookups = new Map<string, ReturnType<typeof lookupCatalogTerm>>();
+    const resolved = [];
+    for (let start = 0; start < items.length; start += 4) {
+      const batch = await Promise.all(
+        items.slice(start, start + 4).map(async (item, index) => {
+          const itemIndex = start + index;
+          const { itemHint, shared = command.shared } = item;
+          const lookup = (term: string) => {
+            const existing = lookups.get(term);
+            if (existing) return existing;
+            const search = lookupCatalogTerm(term, true);
+            lookups.set(term, search);
+            return search;
+          };
+          const preference = resolvePreference({
+            itemHint,
+            userMemories,
+            allowPersonalization:
+              !state.repeat && !shared && !itemHint.includes(" "),
+          });
+          const term =
+            limits?.rule === "lactose-free" && !/lactose/i.test(itemHint)
+              ? "lactose free " + itemHint
+              : preference.resolvedItemHint.toLowerCase();
+          const selected =
+            state.repeat?.pick ??
+            state.repeat?.picks?.find((p) => p.item_index === itemIndex);
+          let products: PendingProductGroup["products"] = selected
+            ? [{ ...selected, brand: null }]
+            : await lookup(term);
+          if (limits?.rule === "lactose-free")
+            products = products.filter((p) =>
+              /\blactose[ -]free\b/i.test(p.name),
+            );
+
+          return { term, products, preference };
+        }),
+      );
+      resolved.push(...batch);
+    }
+    // Only independent reads run in parallel. Commit in original item order.
     for (const [itemIndex, item] of items.entries()) {
       const {
         itemHint,
@@ -136,24 +177,7 @@ export async function shoppingCommandNode(
           ? " · Everyone"
           : "";
 
-      const preference = resolvePreference({
-        itemHint,
-        userMemories,
-        allowPersonalization:
-          !state.repeat && !shared && !itemHint.includes(" "),
-      });
-      const term =
-        limits?.rule === "lactose-free" && !/lactose/i.test(itemHint)
-          ? "lactose free " + itemHint
-          : preference.resolvedItemHint.toLowerCase();
-      const selected =
-        state.repeat?.pick ??
-        state.repeat?.picks?.find((p) => p.item_index === itemIndex);
-      let products: PendingProductGroup["products"] = selected
-        ? [{ ...selected, brand: null }]
-        : await lookupCatalogTerm(term, true);
-      if (limits?.rule === "lactose-free")
-        products = products.filter((p) => /\blactose[ -]free\b/i.test(p.name));
+      const { products, term, preference } = resolved[itemIndex];
       if (!products.length) {
         notices.push(
           "No exact matches for " + term + ". Try a shorter product name.",

@@ -98,28 +98,40 @@ test("mobile chat continues a recipe and resolves a full shared list reply", asy
     },
     release() {},
   }));
-  t.mock.method(llm, "withStructuredOutput", () => ({
-    invoke: async (input: any) => {
-      if (input[0].content.startsWith("Group this"))
-        return { clauses: ["bread for me", "milk for everyone"] };
-      messages.push(input[1].content);
-      const revised = messages.length === 2;
-      return {
-        answer: revised
-          ? "Layer it on the chicken."
-          : "Chicken sandwich for two.",
-        plan: {
-          title: "Chicken sandwich",
-          servings: "2",
-          ingredients: (revised
-            ? ["bread", "chicken", "American cheese"]
-            : ["bread", "chicken"]
-          ).map((grocery) => ({ grocery, amount: "2" })),
-          steps: ["Assemble."],
-        },
-      };
-    },
-  }));
+  const plans: string[] = [];
+  t.mock.method(
+    llm,
+    "withStructuredOutput",
+    (_schema: unknown, config: { name: string }) => ({
+      invoke: async (input: any) => {
+        if (config.name === "plan_turn") {
+          const request = JSON.parse(input[1].content).currentRequest.message;
+          plans.push(request);
+          return request === "yes please"
+            ? { target: "household", actions: [], answer: "" }
+            : { target: "agent", actions: [], answer: "A cool pantry works." };
+        }
+        if (input[0].content.startsWith("Group this"))
+          return { clauses: ["bread for me", "milk for everyone"] };
+        messages.push(input[1].content);
+        const revised = messages.length === 2;
+        return {
+          answer: revised
+            ? "Layer it on the chicken."
+            : "Chicken sandwich for two.",
+          plan: {
+            title: "Chicken sandwich",
+            servings: "2",
+            ingredients: (revised
+              ? ["bread", "chicken", "American cheese"]
+              : ["bread", "chicken"]
+            ).map((grocery) => ({ grocery, amount: "2" })),
+            steps: ["Assemble."],
+          },
+        };
+      },
+    }),
+  );
   t.mock.method(llm, "stream", async function* () {
     yield { content: "Which options would you like?" };
   });
@@ -237,6 +249,9 @@ test("mobile chat continues a recipe and resolves a full shared list reply", asy
   await send("no thanks");
   await send("yes please");
   assert.equal(edits.length, 7);
+  const advice = await send("Where should I keep them so they last longer?");
+  assert.equal(advice.content, "A cool pantry works.");
+  assert.equal(plans.at(-1), "Where should I keep them so they last longer?");
 });
 
 test(
@@ -380,4 +395,106 @@ test("cart confirmations require the same member, group, source turn and lifetim
   assert.equal(resolve(4, 7, 19), null);
   state.cartMemory!.expires = 0;
   assert.equal(resolve(4, 7, 18), null);
+});
+
+test("Bedrock counts stream and nonstream usage once and logs no messages", async (t) => {
+  const { monitor, measureTurn } = await import("../src/lib/langchain/usage");
+  const { BedrockRuntimeClient, ConverseCommand, ConverseStreamCommand } =
+    await import("@aws-sdk/client-bedrock-runtime");
+  const client = new BedrockRuntimeClient({
+    region: "us-east-1",
+    credentials: { accessKeyId: "test", secretAccessKey: "test" },
+  });
+  monitor(client);
+  const usage = { inputTokens: 123, outputTokens: 56, totalTokens: 179 };
+  client.middlewareStack.add(
+    (_, context) => async () => ({
+      response: {},
+      output: {
+        $metadata: {},
+        ...(context.commandName === "ConverseCommand"
+          ? { usage }
+          : {
+              stream: (async function* () {
+                yield { metadata: { usage } };
+                yield { metadata: { usage } };
+              })(),
+            }),
+      },
+    }),
+    { step: "serialize", priority: "high" },
+  );
+  const logged: any[] = [];
+  t.mock.method(console, "info", (...values: unknown[]) => logged.push(values));
+  const input = { modelId: "test", system: [{ text: "sensitive sample" }] };
+  await measureTurn(async () => {
+    await client.send(new ConverseCommand(input));
+    const response = await client.send(new ConverseStreamCommand(input));
+    for await (const event of response.stream!) assert.ok(event.metadata);
+  });
+  assert.equal(logged[0][1].calls, 2);
+  assert.equal(logged[0][1].inputTokens, 246);
+  assert.equal(logged[0][1].outputTokens, 112);
+  assert.equal(logged[0][1].missingUsage, 0);
+  assert.ok(logged[0][1].estimatedUSD > 0);
+  assert.ok(!JSON.stringify(logged).includes("sensitive sample"));
+  client.destroy();
+});
+
+test(
+  "monthly reservation rejects overcommit and releases spare capacity",
+  { skip: !process.env.NOMI_TEST_DATABASE_URL },
+  async (t) => {
+    const { reserve } = await import("../src/lib/langchain/usage");
+    const { Client } = await import("pg");
+    const db = new Client({
+      connectionString: process.env.NOMI_TEST_DATABASE_URL,
+    });
+    await db.connect();
+    const previous = process.env.NOMI_MONTHLY_USD;
+    t.after(async () => {
+      if (previous === undefined) delete process.env.NOMI_MONTHLY_USD;
+      else process.env.NOMI_MONTHLY_USD = previous;
+      await db.end();
+    });
+    process.env.NOMI_MONTHLY_USD = "1";
+    const { readFileSync } = await import("node:fs");
+    await db.query(
+      readFileSync("scripts/migrations/model-spend.sql", "utf8").replace(
+        "TABLE IF NOT EXISTS public.",
+        "TEMP TABLE ",
+      ),
+    );
+    t.mock.method(pool, "query", (sql: string, args: unknown[]) =>
+      db.query(
+        sql.replace("public.nomi_model_spend", "nomi_model_spend"),
+        args,
+      ),
+    );
+    const settle = await reserve(0.7);
+    await assert.rejects(reserve(0.4), /budget/);
+    await settle!(0.1);
+    await reserve(0.9);
+    await assert.rejects(reserve(0.001), /budget/);
+  },
+);
+
+test("model history retains older relevant turns, direct quotes and recent context", async () => {
+  const { formatContextualUserRequest } =
+    await import("../src/lib/memory/formatConversationContext");
+  const ctx = {
+    currentUser: { id: 7 },
+    group: { members: [] },
+    currentQuote: { id: "2", content: "full original" },
+    conversationHistory: Array.from({ length: 20 }, (_, i) => ({
+      id: i + 1,
+      role: i % 2 ? "assistant" : "user",
+      content: i === 0 ? "roasted peppers" : i === 4 ? "unrelated" : String(i),
+    })),
+  } as unknown as import("../src/lib/memory/types").ConversationContext;
+  const json = formatContextualUserRequest(ctx, "Which peppers?");
+  assert.match(json, /roasted peppers/);
+  assert.doesNotMatch(json, /unrelated/);
+  assert.equal(json.split("full original").length, 2);
+  assert.equal(ctx.conversationHistory.length, 20);
 });

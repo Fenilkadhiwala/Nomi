@@ -15,11 +15,6 @@ import { getUserMemoryContext } from "@/src/lib/memory/user/userMemory";
 const memoryAgent = new MemoryAgent();
 
 export async function memoryNode(state: State): Promise<Partial<State>> {
-  console.log("MEMORY NODE STARTED:", {
-    message: state.message,
-    senderId: state.senderId,
-    groupId: state.groupId,
-  });
   // ========================================
   // 1. GET AUTHENTICATED CONTEXT
   // ========================================
@@ -85,7 +80,10 @@ export async function memoryNode(state: State): Promise<Partial<State>> {
       });
     }
   } catch (error) {
-    console.error("MEMORY NODE FAILED:", error);
+    console.error(
+      "MEMORY NODE FAILED:",
+      error instanceof Error ? error.name : "unknown",
+    );
 
     markMemoryProcessingFailed();
   }

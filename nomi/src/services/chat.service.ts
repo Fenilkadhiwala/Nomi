@@ -1,3 +1,4 @@
+import { measureTurn } from "../lib/langchain/usage";
 import { after } from "next/server";
 import {streamOutcome,turnOutcome} from "../lib/langchain/nomiReply";
 import {chatReference} from "./chat-reference";
@@ -73,7 +74,7 @@ async function publishMessage(
       message,
     );
   } catch (error) {
-    console.error("Failed to publish chat message:", error);
+    console.error("Failed to publish chat message:", error instanceof Error ? error.name : "unknown");
   }
 }
 
@@ -104,7 +105,10 @@ async function verifyGroupMembership(
   }
 }
 
-export async function getChatResponse(
+export function getChatResponse(...args:Parameters<typeof processChat>){
+ return measureTurn(()=>processChat(...args));
+}
+async function processChat(
   message: string,
   senderId: string,
   threadId: string,
@@ -214,16 +218,6 @@ export async function getChatResponse(
        ORDER BY m.id DESC LIMIT 1`,
       [threadId,userMessage.id,senderId,Date.now(),replyToId??null]);
     conversationContext.activeRecipe=recipe.rows[0];
-
-    console.log("Nomi context initialized:", {
-      userId: conversationContext.currentUser.id,
-
-      groupId: conversationContext.group.id,
-
-      memberCount: conversationContext.group.members.length,
-
-      historyCount: conversationContext.conversationHistory.length,
-    });
 
     // =========================================
     // 4. INITIALIZE GRAPH

@@ -187,38 +187,55 @@ MEMORY ROUTING RULES:
     // 3. SUPERVISOR ROUTING
     // ========================================
 
-    const response = await modelWithAgents
-      .invoke(
-        [
-          {
-            role: "system",
+    const planned = conversationContext.turnPlan?.actions;
+    const response =
+      planned?.length &&
+      conversationContext.memoryResult?.requestType !== "mixed"
+        ? {
+            content: "",
+            tool_calls: planned.map((name) => ({
+              name,
+              args: { message: userMessage },
+            })),
+          }
+        : await modelWithAgents
+            .invoke(
+              [
+                {
+                  role: "system",
 
-            content: routingInstructions,
-          },
-          {
-            role: "user",
+                  content: routingInstructions,
+                },
+                {
+                  role: "user",
 
-            content: JSON.stringify({
-              ...JSON.parse(
-                formatContextualUserRequest(conversationContext, userMessage),
-              ),
+                  content: JSON.stringify({
+                    ...JSON.parse(
+                      formatContextualUserRequest(
+                        conversationContext,
+                        userMessage,
+                      ),
+                    ),
 
-              pendingProductOptions: pendingOptions,
-            }),
-          },
-        ],
-        { signal: AbortSignal.timeout(8000) },
-      )
-      .catch((error: unknown) => {
-        console.warn(
-          "Agent routing unavailable",
-          error instanceof Error ? error.name : "unknown",
-        );
-        return null;
-      });
+                    pendingProductOptions: pendingOptions,
+                  }),
+                },
+              ],
+              { signal: AbortSignal.timeout(8000) },
+            )
+            .catch((error: unknown) => {
+              console.warn(
+                "Agent routing unavailable",
+                error instanceof Error ? error.name : "unknown",
+              );
+              return null;
+            });
     if (!response)
       return {
-        response: await streamOutcome({ kind: "notice", result: "Routing unavailable. No action taken." }, onChunk),
+        response: await streamOutcome(
+          { kind: "notice", result: "Routing unavailable. No action taken." },
+          onChunk,
+        ),
         pendingOptions,
       };
 

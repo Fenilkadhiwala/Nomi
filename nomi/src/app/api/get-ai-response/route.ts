@@ -141,7 +141,7 @@ export async function POST(req: NextRequest) {
             });
           } catch (error) {
             const reference = crypto.randomUUID().slice(0, 8);
-            console.error("AI response error [" + reference + "]:", error);
+            console.error("AI response error [" + reference + "]:", error instanceof Error ? error.name : "unknown");
 
             send({
               type: "request_error",
@@ -181,7 +181,7 @@ export async function POST(req: NextRequest) {
     });
   } catch (error) {
     const reference = crypto.randomUUID().slice(0, 8);
-    console.error("AI response error [" + reference + "]:", error);
+    console.error("AI response error [" + reference + "]:", error instanceof Error ? error.name : "unknown");
 
     return NextResponse.json(
       {
