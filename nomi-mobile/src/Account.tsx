@@ -1,3 +1,4 @@
+import { resetPasswordError } from "./resetValidation";
 import { useTheme } from "./ThemeProvider";
 import { useState } from "react";
 import {
@@ -48,11 +49,10 @@ export function Auth({
     if (reset === "request" || reset === "verify") {
       if (reset === "request" && !email.trim())
         return setError("Enter your email address.");
-      if (
-        reset === "verify" &&
-        (password.length < 12 || password.length > 128 || password !== again)
-      )
-        return setError("Enter matching passwords of 12 to 128 characters.");
+      if (reset === "verify") {
+        const problem = resetPasswordError(password, again);
+        if (problem) return setError(problem);
+      }
       setBusy(true);
       setError("");
       try {
@@ -163,7 +163,12 @@ export function Auth({
             }
             secureTextEntry
             value={password}
-            onChangeText={setPassword}
+            autoCapitalize="none"
+            autoCorrect={false}
+            onChangeText={(text) => {
+              setPassword(text);
+              if (reset === "verify") setError("");
+            }}
             onSubmitEditing={join || reset === "verify" ? undefined : submit}
           />
         )}
@@ -174,7 +179,12 @@ export function Auth({
               autoComplete="new-password"
               secureTextEntry
               value={again}
-              onChangeText={setAgain}
+              autoCapitalize="none"
+              autoCorrect={false}
+              onChangeText={(text) => {
+                setAgain(text);
+                if (reset === "verify") setError("");
+              }}
             />
             {join && (
               <Toggle
@@ -184,6 +194,11 @@ export function Auth({
               />
             )}
           </>
+        )}
+        {reset === "verify" && !error && !!(password || again) && (
+          <T size={13} color={c.sub}>
+            {resetPasswordError(password, again) || "Passwords match."}
+          </T>
         )}
         <ErrorText message={error} />
         {reset !== "sent" && (
